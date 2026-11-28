@@ -75,6 +75,25 @@ namespace VRoom
             _status = "Завершіть вхід у браузері…";
         }
 
+        /// <summary>Email sign-in, sign-up and password reset for the sign-in screen (the Email/Password provider must be on).</summary>
+        public void SignInWithEmail(string email, string password)
+        {
+            if (_busy || _firebase == null) return;
+            Run(() => _firebase.Auth.SignInWithEmailAsync((email ?? "").Trim(), password ?? ""));
+        }
+
+        public void SignUpWithEmail(string email, string password)
+        {
+            if (_busy || _firebase == null) return;
+            Run(() => _firebase.Auth.SignUpWithEmailAsync((email ?? "").Trim(), password ?? ""));
+        }
+
+        public void ResetPassword(string email)
+        {
+            if (_busy || _firebase == null) return;
+            Run(() => _firebase.Auth.SendPasswordResetAsync((email ?? "").Trim()), "Лист для скидання пароля надіслано.");
+        }
+
         // The assigned asset, or else the file itself next to google-services.json: the file is git-ignored, so its
         // asset reference in a scene only works on the machine where it was first imported.
         private string OAuthClientText()

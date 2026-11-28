@@ -3,21 +3,19 @@ using System.Collections.Generic;
 using ITKamianets.Engine.Firebase;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace VRoom
 {
     /// <summary>
-    /// The first thing the player sees: a bright, light room with a modern table and an iPad standing on it. The iPad
-    /// says "Вхід в Google"; the button signs in with Google (<see cref="FirebaseBootstrap"/>), then the iPad lists the
-    /// player's projects. Choosing or creating one switches the room off and opens the apartment
-    /// (<see cref="ApartmentWallBuilder"/>), with the saved walls already built. The room, table, iPad and its screen
-    /// are all built here at runtime, so the scene only needs this component, the Firebase object and an EventSystem.
+    /// The first screens of VRoom, full screen: the sign-in ("Вітаємо знову!": Google or email) and, after it, the start
+    /// screen (create a new project or open one). Choosing or creating a project opens the apartment editor
+    /// (<see cref="EditorShell"/>). The class keeps its old name so the Login scene still points at it.
     /// </summary>
     public class TabletLoginRoom : MonoBehaviour
     {
-        private const int MaxListed = 4;
-        private const float TableTop = 0.76f;
+        private const string ShowStartKey = "vroom.showStart";
 
         [SerializeField] private FirebaseBootstrap bootstrap;
         [SerializeField] private TMP_FontAsset font;
@@ -25,25 +23,34 @@ namespace VRoom
         [Tooltip("Seconds to wait for Firebase before the sign-in page is shown anyway.")]
         [SerializeField, Min(1f)] private float loadingTimeout = 8f;
 
-        private enum Page { Loading, Login, Projects }
+        private enum Page { Loading, Login, Start }
 
-        private static readonly Color Ink = new Color(0.12f, 0.10f, 0.22f);
-        private static readonly Color Violet = new Color(0.36f, 0.22f, 0.78f);
-        private static readonly Color Soft = new Color(0.92f, 0.90f, 1f);
+        private static readonly Color Bg = Hex("0B0B18");
+        private static readonly Color Panel = Hex("151422");
+        private static readonly Color PanelHi = Hex("1F1D33");
+        private static readonly Color Line = Hex("2C2A45");
+        private static readonly Color Accent = Hex("9269EF");
+        private static readonly Color AccentDim = Hex("2A2254");
+        private static readonly Color TextC = Hex("F3F1FF");
+        private static readonly Color Muted = Hex("A19CB8");
+        private static readonly Color Bad = Hex("FF7B7B");
+        private const string AccentTag = "#9269EF";
 
         private Page _page = Page.Loading;
-        private GameObject _room;
-        private GameObject _model;
-        private GameObject _loadingPage, _loginPage, _projectsPage;
-        private Button _googleButton, _createButton;
-        private TMP_Text _googleLabel, _loginStatus, _projectsStatus, _emptyLabel;
-        private TMP_InputField _nameInput;
-        private RectTransform _listRoot;
+        private Canvas _canvas;
+        private RectTransform _root;
+        private GameObject _loadingPage, _loginPage, _startPage, _modal;
+        private Button _googleButton;
+        private TMP_Text _googleLabel, _loginStatus, _modalStatus;
+        private TMP_InputField _emailField, _passwordField, _nameField;
         private ProjectStore _store;
-        private Sprite _round;
-        private readonly List<Light> _sceneLights = new List<Light>();
+        private Sprite _round, _logo, _art, _glow;
+        private readonly Dictionary<string, Sprite> _icons = new Dictionary<string, Sprite>();
         private float _startTime;
         private bool _entered, _loadingProjects, _creating;
+        private int _savedMask;
+        private CameraClearFlags _savedFlags;
+        private Color _savedBackground;
 
         // ---------------------------------------------------------------- start and flow
 
@@ -55,16 +62,25 @@ namespace VRoom
                 viewCamera = Camera.main;
             }
 
-            // the scene's own sun is only for the apartment; the room has its own light
-            foreach (var light in FindObjectsByType<Light>())
+            // the screens are a full-screen canvas: the camera just shows the background colour until the editor opens
+            if (viewCamera != null)
             {
-                _sceneLights.Add(light);
-                light.enabled = false;
+                _savedMask = viewCamera.cullingMask;
+                _savedFlags = viewCamera.clearFlags;
+                _savedBackground = viewCamera.backgroundColor;
+                viewCamera.cullingMask = 0;
+                viewCamera.clearFlags = CameraClearFlags.SolidColor;
+                viewCamera.backgroundColor = Bg;
             }
 
-            _round = MakeRoundedSprite();
-            BuildRoom();
-            BuildTablet();
+            _round = MakeRounded(24);
+            _logo = LoadSprite("vroom-logo");
+            _art = LoadSprite("vroom-room");
+            _glow = MakeGlow();
+            BuildCanvas();
+            BuildLoading();
+            BuildLogin();
+            BuildStart();
             SetPage(Page.Loading);
         }
 
@@ -77,9 +93,9 @@ namespace VRoom
 
             if (bootstrap != null && bootstrap.IsSignedIn)
             {
-                if (_page != Page.Projects)
+                if (_page != Page.Start)
                 {
-                    ShowProjects();
+                    ShowStart();
                 }
 
                 return;
@@ -95,8 +111,13 @@ namespace VRoom
             {
                 var busy = bootstrap != null && bootstrap.Busy;
                 _googleButton.interactable = !busy && bootstrap != null;
-                _googleLabel.text = busy ? "Чекаємо браузер…" : "Вхід в Google";
-                _loginStatus.text = bootstrap == null ? "Немає об'єкта Firebase у сцені." : bootstrap.Status;
+                _googleLabel.text = busy ? "Чекаємо браузер…" : "Увійти через Google";
+                var status = bootstrap == null ? "Немає об'єкта Firebase у сцені." : bootstrap.Status;
+                _loginStatus.text = status;
+                if (_modalStatus != null && _modal != null && _modal.activeSelf && _emailField != null)
+                {
+                    _modalStatus.text = status;
+                }
             }
         }
 
@@ -105,15 +126,19 @@ namespace VRoom
             _page = page;
             _loadingPage.SetActive(page == Page.Loading);
             _loginPage.SetActive(page == Page.Login);
-            _projectsPage.SetActive(page == Page.Projects);
+            _startPage.SetActive(page == Page.Start);
+            CloseModal();
         }
 
-        private void ShowProjects()
+        private void ShowStart()
         {
-            SetPage(Page.Projects);
+            SetPage(Page.Start);
             _store = new ProjectStore(EngineFirebase.Current);
-            Refresh();
             LoadProjects();
+            if (PlayerPrefs.GetInt(ShowStartKey, 1) == 0)
+            {
+                EnterApartment();   // the player turned the start screen off
+            }
         }
 
         private async void LoadProjects()
@@ -124,15 +149,13 @@ namespace VRoom
             }
 
             _loadingProjects = true;
-            _projectsStatus.text = "";
             try
             {
                 await _store.LoadAsync();
-                Refresh();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                _projectsStatus.text = "Не вдалося завантажити проєкти: " + exception.Message;
+                // the list is only needed for "open"; an error is shown there
             }
             finally
             {
@@ -140,25 +163,7 @@ namespace VRoom
             }
         }
 
-        private void Refresh()
-        {
-            foreach (Transform child in _listRoot)
-            {
-                Destroy(child.gameObject);
-            }
-
-            var items = _store?.Items ?? new List<ProjectInfo>();
-            _emptyLabel.gameObject.SetActive(items.Count == 0);
-            var shown = Mathf.Min(items.Count, MaxListed);
-            for (var i = 0; i < shown; i++)
-            {
-                var project = items[items.Count - 1 - i];   // newest first
-                var button = MakeButton("Project " + project.name, _listRoot, project.name, 40f, Soft, Ink, new Vector2(0f, -i * 92f), new Vector2(780f, 78f));
-                button.onClick.AddListener(() => EnterApartment());
-            }
-        }
-
-        private async void Create()
+        private async void Create(string name)
         {
             if (_creating || _store == null)
             {
@@ -166,33 +171,31 @@ namespace VRoom
             }
 
             _creating = true;
-            _createButton.interactable = false;
-            _projectsStatus.text = "Створюємо…";
+            _modalStatus.color = Muted;
+            _modalStatus.text = "Створюємо…";
             try
             {
-                await _store.CreateAsync(_nameInput.text);
-                _nameInput.text = "";
+                await _store.CreateAsync(name);
                 EnterApartment();
             }
             catch (ArgumentException exception)
             {
-                _projectsStatus.text = exception.Message;
+                _modalStatus.color = Bad;
+                _modalStatus.text = exception.Message;
             }
             catch (Exception exception)
             {
                 var denied = exception.Message.IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0;
-                _projectsStatus.text = denied
-                    ? "Немає доступу до бази даних. Можна продовжити без проєкту."
-                    : "Не вдалося створити: " + exception.Message;
+                _modalStatus.color = Bad;
+                _modalStatus.text = denied ? "Немає доступу до бази даних. Можна відкрити редактор без проєкту." : "Не вдалося створити: " + exception.Message;
             }
             finally
             {
                 _creating = false;
-                _createButton.interactable = true;
             }
         }
 
-        // Switches the room off and shows the apartment: the saved walls are built by ApartmentWallBuilder on start.
+        // Closes the screens and shows the apartment: the saved walls are built by ApartmentWallBuilder on start.
         private void EnterApartment()
         {
             if (_entered)
@@ -201,302 +204,294 @@ namespace VRoom
             }
 
             _entered = true;
-            _room.SetActive(false);
-            foreach (var light in _sceneLights)
-            {
-                if (light != null)
-                {
-                    light.enabled = true;
-                }
-            }
-
-            EmptyWorld.UseDefaultLighting();
+            _canvas.gameObject.SetActive(false);
             if (viewCamera != null)
             {
+                viewCamera.cullingMask = _savedMask;
+                viewCamera.clearFlags = _savedFlags;
+                viewCamera.backgroundColor = _savedBackground;
                 viewCamera.fieldOfView = 60f;
                 viewCamera.transform.SetPositionAndRotation(new Vector3(4.5f, 11f, -4f), Quaternion.Euler(55f, 0f, 0f));
             }
 
+            EmptyWorld.UseDefaultLighting();
             var builder = new GameObject("ApartmentWallBuilder").AddComponent<ApartmentWallBuilder>();
-            builder.UseShell = true;   // the editor screen below replaces the old window
+            builder.UseShell = true;   // the editor screen replaces the old window
             builder.gameObject.AddComponent<EditorShell>().Init(builder, font);
         }
 
-        // ---------------------------------------------------------------- the room
+        // ---------------------------------------------------------------- the canvas and the shared parts
 
-        private static Material Mat(Color color, float smoothness = 0.15f, float metallic = 0f)
+        private void BuildCanvas()
         {
-            var material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { color = color };
-            material.SetFloat("_Smoothness", smoothness);
-            material.SetFloat("_Metallic", metallic);
-            return material;
+            var go = new GameObject("Start Screens", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            go.transform.SetParent(transform, false);
+            _canvas = go.GetComponent<Canvas>();
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _canvas.sortingOrder = 50;
+            var scaler = go.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
+
+            _root = go.GetComponent<RectTransform>();
+            var bg = NewRect("Background", _root);
+            Stretch(bg);
+            bg.gameObject.AddComponent<Image>().color = Bg;
         }
 
-        private static Material Glow(Color color)
+        private RectTransform NewPage(string name)
         {
-            return new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = color };
-        }
+            var page = NewRect(name, _root);
+            Stretch(page);
 
-        private static GameObject Box(string name, Transform parent, Vector3 position, Vector3 size, Material material)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            Destroy(go.GetComponent<Collider>());
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = position;
-            go.transform.localScale = size;
-            go.GetComponent<Renderer>().sharedMaterial = material;
-            return go;
-        }
+            // violet glow behind the picture and the picture itself
+            var glow = NewRect("Glow", page);
+            Place(glow, 760f, 40f, 1260f, 1000f);
+            var glowImage = glow.gameObject.AddComponent<Image>();
+            glowImage.sprite = _glow;
+            glowImage.color = new Color(0.45f, 0.30f, 0.95f, 0.30f);
+            glowImage.raycastTarget = false;
 
-        private static GameObject Sphere(string name, Transform parent, Vector3 position, float diameter, Material material)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            go.name = name;
-            Destroy(go.GetComponent<Collider>());
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = position;
-            go.transform.localScale = Vector3.one * diameter;
-            go.GetComponent<Renderer>().sharedMaterial = material;
-            return go;
-        }
-
-        // A thin bar between two points (the iPad's back stand).
-        private static void Bar(string name, Transform parent, Vector3 from, Vector3 to, float width, float thickness, Material material)
-        {
-            var bar = Box(name, parent, (from + to) * 0.5f, new Vector3(width, thickness, Vector3.Distance(from, to)), material);
-            bar.transform.rotation = Quaternion.LookRotation(to - from, Vector3.up);
-        }
-
-        private void BuildRoom()
-        {
-            _room = new GameObject("Light Room");
-            _room.transform.SetParent(transform, false);
-            var r = _room.transform;
-
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.68f, 0.65f, 0.60f);
-
-            // The designed room (Blender: Blender/login_room.blend, exported to Resources/LoginRoom.glb) is used when
-            // it is there; the simple room below is only the fallback.
-            var prefab = Resources.Load<GameObject>("LoginRoom");
-            if (prefab != null)
+            if (_art != null)
             {
-                _model = Instantiate(prefab, r);
-                _model.name = "Room Model";
-                BuildLights(r);
-                SetupCamera();
-                return;
+                var art = NewRect("Room", page);
+                Place(art, 860f, 130f, 1020f, 793f);
+                var image = art.gameObject.AddComponent<Image>();
+                image.sprite = _art;
+                image.raycastTarget = false;
+                image.preserveAspect = true;
             }
 
-            var wall = Mat(new Color(0.96f, 0.95f, 0.93f), 0.05f);
-            var wood = Mat(new Color(0.86f, 0.74f, 0.58f), 0.35f);
-            var white = Mat(new Color(0.98f, 0.98f, 0.98f), 0.1f);
-            var black = Mat(new Color(0.07f, 0.07f, 0.08f), 0.5f, 0.6f);
+            // close button
+            var close = MakeButton(page, "Close", 1832f, 36f, 56f, 56f, PanelHi, 28f, () => Application.Quit());
+            var closeIcon = NewRect("Icon", close.transform);
+            Place(closeIcon, 14f, 14f, 28f, 28f);
+            var closeImage = closeIcon.gameObject.AddComponent<Image>();
+            closeImage.sprite = Icon("close");
+            closeImage.color = TextC;
+            closeImage.raycastTarget = false;
+            return page;
+        }
 
-            // shell: floor, ceiling and four walls of a 6 x 5.2 m room, 3 m high
-            Box("Floor", r, new Vector3(0f, -0.025f, 0.6f), new Vector3(6.1f, 0.05f, 5.3f), wood);
-            Box("Ceiling", r, new Vector3(0f, 3.025f, 0.6f), new Vector3(6.1f, 0.05f, 5.3f), white);
-            Box("Wall Back", r, new Vector3(0f, 1.5f, 3.225f), new Vector3(6.1f, 3f, 0.05f), wall);
-            Box("Wall Front", r, new Vector3(0f, 1.5f, -2.025f), new Vector3(6.1f, 3f, 0.05f), wall);
-            Box("Wall Left", r, new Vector3(-3.025f, 1.5f, 0.6f), new Vector3(0.05f, 3f, 5.3f), wall);
-            Box("Wall Right", r, new Vector3(3.025f, 1.5f, 0.6f), new Vector3(0.05f, 3f, 5.3f), wall);
-
-            // a big window on the left wall: the sky glows, thin black frame and bars
-            var sky = Glow(new Color(0.88f, 0.95f, 1f));
-            Box("Window Glass", r, new Vector3(-2.99f, 1.65f, 0.9f), new Vector3(0.02f, 1.7f, 2.4f), sky);
-            Box("Window Top", r, new Vector3(-2.98f, 2.5f, 0.9f), new Vector3(0.04f, 0.05f, 2.5f), black);
-            Box("Window Bottom", r, new Vector3(-2.98f, 0.8f, 0.9f), new Vector3(0.04f, 0.05f, 2.5f), black);
-            Box("Window Near", r, new Vector3(-2.98f, 1.65f, -0.3f), new Vector3(0.04f, 1.75f, 0.05f), black);
-            Box("Window Far", r, new Vector3(-2.98f, 1.65f, 2.1f), new Vector3(0.04f, 1.75f, 0.05f), black);
-            Box("Window Middle", r, new Vector3(-2.98f, 1.65f, 0.9f), new Vector3(0.04f, 1.75f, 0.04f), black);
-
-            // two pictures on the back wall
-            Box("Frame A", r, new Vector3(-0.9f, 1.55f, 3.19f), new Vector3(0.82f, 1.02f, 0.03f), black);
-            Box("Picture A", r, new Vector3(-0.9f, 1.55f, 3.17f), new Vector3(0.72f, 0.92f, 0.01f), Mat(new Color(0.90f, 0.66f, 0.55f), 0.1f));
-            Box("Frame B", r, new Vector3(0.9f, 1.55f, 3.19f), new Vector3(0.82f, 1.02f, 0.03f), black);
-            Box("Picture B", r, new Vector3(0.9f, 1.55f, 3.17f), new Vector3(0.72f, 0.92f, 0.01f), Mat(new Color(0.55f, 0.70f, 0.82f), 0.1f));
-
-            // a light rug under the table
-            Box("Rug", r, new Vector3(0f, 0.006f, 0.25f), new Vector3(2.8f, 0.012f, 2f), Mat(new Color(0.82f, 0.84f, 0.88f), 0f));
-
-            // the modern table: a thin white top on slim black metal legs
-            var top = Mat(new Color(0.97f, 0.97f, 0.97f), 0.7f);
-            Box("Table Top", r, new Vector3(0f, TableTop - 0.02f, 0.15f), new Vector3(1.6f, 0.04f, 0.85f), top);
-            foreach (var sx in new[] { -1f, 1f })
+        private void Brand(RectTransform page, float x, float y)
+        {
+            if (_logo != null)
             {
-                foreach (var sz in new[] { -1f, 1f })
-                {
-                    Box("Table Leg", r, new Vector3(sx * 0.72f, (TableTop - 0.04f) * 0.5f, 0.15f + sz * 0.37f), new Vector3(0.04f, TableTop - 0.04f, 0.04f), black);
-                }
+                var logo = NewRect("Logo", page);
+                Place(logo, x, y, 112f, 112f);
+                var image = logo.gameObject.AddComponent<Image>();
+                image.sprite = _logo;
+                image.preserveAspect = true;
+                image.raycastTarget = false;
             }
 
-            Box("Table Rail", r, new Vector3(0f, TableTop - 0.1f, 0.15f - 0.37f), new Vector3(1.4f, 0.03f, 0.03f), black);
-            Box("Table Rail", r, new Vector3(0f, TableTop - 0.1f, 0.15f + 0.37f), new Vector3(1.4f, 0.03f, 0.03f), black);
-
-            // a plant in the corner
-            var pot = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            pot.name = "Plant Pot";
-            Destroy(pot.GetComponent<Collider>());
-            pot.transform.SetParent(r, false);
-            pot.transform.localPosition = new Vector3(2.3f, 0.2f, 2.5f);
-            pot.transform.localScale = new Vector3(0.38f, 0.2f, 0.38f);
-            pot.GetComponent<Renderer>().sharedMaterial = Mat(new Color(0.93f, 0.93f, 0.9f), 0.4f);
-            var leaf = Mat(new Color(0.35f, 0.62f, 0.38f), 0.3f);
-            Sphere("Plant A", r, new Vector3(2.3f, 0.75f, 2.5f), 0.7f, leaf);
-            Sphere("Plant B", r, new Vector3(2.15f, 1.05f, 2.55f), 0.5f, leaf);
-            Sphere("Plant C", r, new Vector3(2.45f, 1.0f, 2.4f), 0.45f, leaf);
-
-            BuildLights(r);
-            SetupCamera();
+            Label(page, "<color=" + AccentTag + ">V</color>Room", 84f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, x + 140f, y + 6f, 520f, 100f);
         }
 
-        // light: the window's daylight and a soft lamp over the table
-        private void BuildLights(Transform r)
-        {
-            var sun = new GameObject("Daylight", typeof(Light));
-            sun.transform.SetParent(r, false);
-            sun.transform.rotation = Quaternion.Euler(38f, 78f, 0f);
-            var sunLight = sun.GetComponent<Light>();
-            sunLight.type = LightType.Directional;
-            sunLight.color = new Color(1f, 0.93f, 0.82f);
-            sunLight.intensity = 1.15f;
-            sunLight.shadows = LightShadows.Soft;
+        // ---------------------------------------------------------------- the loading, sign-in and start pages
 
-            var lamp = new GameObject("Table Lamp Light", typeof(Light));
-            lamp.transform.SetParent(r, false);
-            lamp.transform.localPosition = new Vector3(0f, 2.1f, 0.1f);
-            var lampLight = lamp.GetComponent<Light>();
-            lampLight.type = LightType.Point;
-            lampLight.color = new Color(1f, 0.92f, 0.80f);
-            lampLight.intensity = 1.2f;
-            lampLight.range = 5f;
-            lampLight.shadows = LightShadows.None;
+        private void BuildLoading()
+        {
+            var page = NewPage("Loading");
+            _loadingPage = page.gameObject;
+            Brand(page, 190f, 110f);
+            Label(page, "Завантаження…", 34f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 190f, 300f, 600f, 60f);
         }
 
-        private void SetupCamera()
+        private void BuildLogin()
         {
-            if (viewCamera != null)
-            {
-                viewCamera.fieldOfView = 40f;
-                viewCamera.transform.position = new Vector3(0f, 1.2f, -1.0f);
-                viewCamera.transform.LookAt(new Vector3(0f, 0.88f, 0.3f));
-            }
+            var page = NewPage("Login");
+            _loginPage = page.gameObject;
+            Brand(page, 190f, 110f);
+            Label(page, "Вітаємо <color=" + AccentTag + ">знову</color>!", 66f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 190f, 290f, 700f, 110f);
+            Label(page, "Увійдіть у свій акаунт, щоб продовжити створення 3D інтер'єрів", 32f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 190f, 410f, 580f, 100f);
+
+            // Google: a white pill with the coloured G
+            _googleButton = MakeButton(page, "Google", 190f, 540f, 580f, 86f, Color.white, 43f, () => { if (bootstrap != null) bootstrap.SignInWithGoogle(); });
+            Label(_googleButton.transform, "<color=#4285F4>G</color>", 44f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 150f, 14f, 60f, 58f);
+            _googleLabel = Label(_googleButton.transform, "Увійти через Google", 30f, Hex("1B1730"), FontStyles.Bold, TextAlignmentOptions.Left, 220f, 14f, 340f, 58f);
+
+            Rule(page, 210f, 666f, 160f);
+            Label(page, "або", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Center, 190f + 250f, 650f, 80f, 36f);
+            Rule(page, 590f, 666f, 160f);
+
+            var email = OutlineButton(page, "Email", 190f, 700f, 580f, 86f, "mail", "Увійти за допомогою email", () => OpenEmailModal());
+            email.name = "Email";
+
+            _loginStatus = Label(page, "", 24f, Bad, FontStyles.Bold, TextAlignmentOptions.TopLeft, 190f, 800f, 580f, 70f);
+
+            Card(page, 190f, 890f, 580f, 110f, "shield", "Ваші дані в безпеці", "Ми не передаємо вашу інформацію третім особам", false);
+            Card(page, 1260f, 886f, 600f, 110f, "vr", "Працюйте у VR", "Зануртесь у свої проєкти з Meta Quest 3", true);
         }
 
-        // ---------------------------------------------------------------- the iPad
-
-        private static Transform FindDeep(Transform root, string name)
+        private void BuildStart()
         {
-            if (root.name == name)
-            {
-                return root;
-            }
+            var page = NewPage("Start");
+            _startPage = page.gameObject;
+            Brand(page, 160f, 90f);
+            Label(page, "Створюй. Дизайни.\nЖиви у <color=" + AccentTag + ">3D.</color>", 62f, TextC, FontStyles.Bold, TextAlignmentOptions.TopLeft, 160f, 250f, 860f, 170f);
+            Label(page, "Кросплатформний 3D-конструктор інтер'єрів для натхнення та реальних проєктів", 30f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 160f, 440f, 640f, 90f);
 
-            foreach (Transform child in root)
+            string[] icons = { "cube", "vr", "cloud", "bolt" };
+            string[] labels = { "Редагуй\nінтер'єри", "Працюй\nу VR", "Зберігай\nу хмарі", "Швидкий\nстарт" };
+            for (var i = 0; i < 4; i++)
             {
-                var found = FindDeep(child, name);
-                if (found != null)
-                {
-                    return found;
-                }
+                var chip = NewRect("Chip " + i, page);
+                Place(chip, 160f + i * 152f, 600f, 138f, 136f);
+                Rounded(chip, PanelHi, 22f);
+                var icon = NewRect("Icon", chip);
+                Place(icon, 41f, 14f, 56f, 56f);
+                var image = icon.gameObject.AddComponent<Image>();
+                image.sprite = Icon(icons[i]);
+                image.color = Accent;
+                image.raycastTarget = false;
+                Label(chip, labels[i], 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Top, 0f, 78f, 138f, 56f);
             }
 
-            return null;
-        }
+            var create = MakeButton(page, "Create", 160f, 770f, 560f, 88f, Accent, 44f, () => OpenCreateModal());
+            Label(create.transform, "+", 52f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 60f, 8f, 60f, 70f);
+            Label(create.transform, "Створити новий проєкт", 26f, Color.white, FontStyles.Bold, TextAlignmentOptions.Left, 130f, 14f, 380f, 60f);
+            create.GetComponentInChildren<TMP_Text>().textWrappingMode = TextWrappingModes.NoWrap;
+            var chevron = NewRect("Chevron", create.transform);
+            Place(chevron, 500f, 28f, 32f, 32f);
+            var chevronImage = chevron.gameObject.AddComponent<Image>();
+            chevronImage.sprite = Icon("chevron");
+            chevronImage.color = Color.white;
+            chevronImage.raycastTarget = false;
 
-        private void BuildTablet()
-        {
-            if (_model != null)
+            OutlineButton(page, "Open", 160f, 878f, 560f, 88f, "folder", "Відкрити проєкт", () => OpenProjectsModal());
+
+            // "show on start" check box
+            var box = MakeButton(page, "ShowOnStart", 160f, 996f, 36f, 36f, Accent, 9f, null);
+            box.transition = Selectable.Transition.None;
+            var boxFill = box.targetGraphic;
+            var mark = NewRect("Mark", box.transform);
+            Place(mark, 6f, 6f, 24f, 24f);
+            var markImage = mark.gameObject.AddComponent<Image>();
+            markImage.sprite = Icon("check");
+            markImage.color = Color.white;
+            markImage.raycastTarget = false;
+            void ApplyBox()
             {
-                // the model carries an empty on the iPad's glass; the screen goes right there, facing the viewer
-                var anchor = FindDeep(_model.transform, "ScreenAnchor");
-                if (anchor != null)
-                {
-                    BuildScreen(anchor, 0.284f, 0.199f, 0f);
-
-                    // Which way the glass faces does not depend on how the model was converted: it is from the iPad's
-                    // middle to the anchor on its glass. The screen faces that way, and the camera stands on that side.
-                    var outward = anchor.position - anchor.parent.position;
-                    if (outward.sqrMagnitude < 1e-10f)
-                    {
-                        outward = -anchor.forward;
-                    }
-
-                    outward.Normalize();
-                    anchor.Find("Screen").rotation = Quaternion.LookRotation(-outward, Vector3.up);
-
-                    if (viewCamera != null)
-                    {
-                        var flat = new Vector3(outward.x, 0f, outward.z).normalized;
-                        var target = anchor.position;
-                        viewCamera.fieldOfView = 36f;
-                        viewCamera.transform.position = target + flat * 0.95f + Vector3.up * 0.30f;
-                        viewCamera.transform.LookAt(target + Vector3.up * 0.02f);
-                    }
-
-                    return;
-                }
-
-                Debug.LogWarning("[VRoom] LoginRoom.glb has no ScreenAnchor; the iPad screen is not placed.", this);
+                var on = PlayerPrefs.GetInt(ShowStartKey, 1) == 1;
+                markImage.enabled = on;
+                box.targetGraphic.color = on ? Accent : Line;   // drawn directly, so a click shows at once
             }
 
-            const float tilt = 20f;
-            const float width = 0.30f, height = 0.215f, depth = 0.008f;
-            var tablet = new GameObject("iPad").transform;
-            tablet.SetParent(_room.transform, false);
-            tablet.localPosition = new Vector3(0f, TableTop + height * 0.5f * Mathf.Cos(tilt * Mathf.Deg2Rad) + 0.004f, 0.08f);
-            tablet.localRotation = Quaternion.Euler(tilt, 0f, 0f);
+            ApplyBox();
+            box.onClick.AddListener(() =>
+            {
+                PlayerPrefs.SetInt(ShowStartKey, PlayerPrefs.GetInt(ShowStartKey, 1) == 1 ? 0 : 1);
+                ApplyBox();
+            });
+            Label(page, "Показувати при запуску", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 212f, 996f, 420f, 36f);
 
-            var aluminium = Mat(new Color(0.78f, 0.79f, 0.82f), 0.6f, 0.85f);
-            Box("Body", tablet, Vector3.zero, new Vector3(width, height, depth), aluminium);
-            Box("Glass", tablet, new Vector3(0f, 0f, -depth * 0.5f - 0.0004f), new Vector3(width - 0.012f, height - 0.012f, 0.0008f), Mat(new Color(0.02f, 0.02f, 0.03f), 0.9f));
-
-            // the stand behind: a slim bar from the iPad's back to the table
-            var from = tablet.TransformPoint(new Vector3(0f, -0.02f, depth * 0.5f));
-            var to = new Vector3(from.x, TableTop + 0.003f, from.z + 0.12f);
-            Bar("Stand", _room.transform, from, to, 0.1f, 0.01f, aluminium);
-
-            BuildScreen(tablet, width - 0.016f, height - 0.016f, -depth * 0.5f - 0.0012f);
+            Card(page, 1260f, 886f, 600f, 110f, "bulb", "Порада:", "Використовуйте VR для повного занурення у свій простір.", true);
         }
 
-        private void BuildScreen(Transform tablet, float screenWidth, float screenHeight, float z)
+        // ---------------------------------------------------------------- dialogs
+
+        private RectTransform OpenModal(string title, float height)
         {
-            var go = new GameObject("Screen", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-            go.transform.SetParent(tablet, false);
-            go.transform.localPosition = new Vector3(0f, 0f, z);
-            go.transform.localRotation = Quaternion.identity;
-            var rect = go.GetComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(1000f, 1000f * screenHeight / screenWidth);
-            go.transform.localScale = Vector3.one * (screenWidth / 1000f);
-            var canvas = go.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.WorldSpace;
-            canvas.worldCamera = viewCamera;
-            go.GetComponent<CanvasScaler>().dynamicPixelsPerUnit = 4f;
+            CloseModal();
+            _modal = NewRect("Dialog", _root).gameObject;
+            var dim = _modal.GetComponent<RectTransform>();
+            Stretch(dim);
+            var dimImage = _modal.AddComponent<Image>();
+            dimImage.color = new Color(0.02f, 0.02f, 0.06f, 0.72f);
 
-            var background = new GameObject("Background", typeof(RectTransform), typeof(Image));
-            background.transform.SetParent(go.transform, false);
-            Stretch(background.GetComponent<RectTransform>());
-            background.GetComponent<Image>().color = new Color(0.97f, 0.96f, 1f);
-            background.GetComponent<Image>().raycastTarget = false;
-
-            _loadingPage = Page_("Loading", rect);
-            Label("Loading Text", _loadingPage.transform, "VRoom", 120f, FontStyles.Bold, Violet, new Vector2(0f, 30f), new Vector2(800f, 150f));
-            Label("Loading Sub", _loadingPage.transform, "Завантаження…", 44f, FontStyles.Normal, Ink, new Vector2(0f, -80f), new Vector2(800f, 70f));
-
-            _loginPage = Page_("Login", rect);
-            BuildLogin(_loginPage.transform);
-
-            _projectsPage = Page_("Projects", rect);
-            BuildProjects(_projectsPage.transform);
+            var card = NewRect("Card", dim);
+            card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
+            card.sizeDelta = new Vector2(760f, height);
+            card.anchoredPosition = Vector2.zero;
+            Rounded(card, Panel, 36f);
+            Label(card, title, 44f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 48f, 36f, 664f, 70f);
+            _modalStatus = Label(card, "", 24f, Bad, FontStyles.Bold, TextAlignmentOptions.TopLeft, 48f, height - 110f, 664f, 60f);
+            return card;
         }
 
-        private static GameObject Page_(string name, RectTransform parent)
+        private void CloseModal()
+        {
+            if (_modal != null)
+            {
+                Destroy(_modal);
+                _modal = null;
+            }
+
+            _emailField = _passwordField = _nameField = null;
+        }
+
+        private void OpenEmailModal()
+        {
+            var card = OpenModal("Вхід за допомогою email", 640f);
+            Label(card, "Пошта", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 130f, 300f, 30f);
+            _emailField = Field(card, 48f, 164f, 664f, 72f, "name@example.com", false);
+            Label(card, "Пароль", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 256f, 300f, 30f);
+            _passwordField = Field(card, 48f, 290f, 664f, 72f, "", true);
+            MakeButton(card, "SignIn", 48f, 392f, 320f, 76f, Accent, 38f, () => bootstrap?.SignInWithEmail(_emailField.text, _passwordField.text));
+            Label(card.Find("SignIn"), "Увійти", 28f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
+            var signUp = OutlineButton(card, "SignUp", 392f, 392f, 320f, 76f, null, "Створити акаунт", () => bootstrap?.SignUpWithEmail(_emailField.text, _passwordField.text));
+            signUp.name = "SignUp";
+            var forgot = MakeButton(card, "Forgot", 48f, 484f, 320f, 56f, PanelHi, 28f, () => bootstrap?.ResetPassword(_emailField.text));
+            Label(forgot.transform, "Забули пароль?", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Center, 0f, 6f, 320f, 44f);
+            var cancel = MakeButton(card, "Cancel", 392f, 484f, 320f, 56f, PanelHi, 28f, CloseModal);
+            Label(cancel.transform, "Скасувати", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Center, 0f, 6f, 320f, 44f);
+            _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -560f);
+        }
+
+        private void OpenCreateModal()
+        {
+            var card = OpenModal("Новий проєкт", 440f);
+            Label(card, "Назва проєкту", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 130f, 400f, 30f);
+            _nameField = Field(card, 48f, 164f, 664f, 72f, "Моя квартира", false);
+            _nameField.onSubmit.AddListener(_ => Create(_nameField.text));
+            var create = MakeButton(card, "Create", 48f, 262f, 320f, 76f, Accent, 38f, () => Create(_nameField.text));
+            Label(create.transform, "Створити", 28f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
+            var cancel = MakeButton(card, "Cancel", 392f, 262f, 320f, 76f, PanelHi, 38f, CloseModal);
+            Label(cancel.transform, "Скасувати", 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
+            _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -360f);
+        }
+
+        private void OpenProjectsModal()
+        {
+            var items = _store?.Items ?? new List<ProjectInfo>();
+            var shown = Mathf.Min(items.Count, 6);
+            var height = 330f + Mathf.Max(1, shown) * 84f;
+            var card = OpenModal("Відкрити проєкт", height);
+            if (items.Count == 0)
+            {
+                Label(card, _loadingProjects ? "Завантажуємо проєкти…" : "Проєктів ще немає. Створіть перший.", 28f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 130f, 664f, 60f);
+            }
+
+            for (var i = 0; i < shown; i++)
+            {
+                var project = items[items.Count - 1 - i];   // newest first
+                var row = MakeButton(card, "Project " + i, 48f, 130f + i * 84f, 664f, 72f, PanelHi, 24f, () => EnterApartment());
+                Label(row.transform, project.name, 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 28f, 8f, 600f, 56f);
+            }
+
+            var y = 130f + Mathf.Max(1, shown) * 84f + 20f;
+            var skip = MakeButton(card, "Skip", 48f, y, 400f, 64f, Accent, 32f, () => EnterApartment());
+            Label(skip.transform, "Продовжити без проєкту", 24f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 400f, 48f);
+            var cancel = MakeButton(card, "Cancel", 472f, y, 240f, 64f, PanelHi, 32f, CloseModal);
+            Label(cancel.transform, "Закрити", 24f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 240f, 48f);
+            _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -(height - 80f));
+        }
+
+        // ---------------------------------------------------------------- UI building blocks (positions are from the top left, in 1920 x 1080)
+
+        private static Color Hex(string hex)
+        {
+            ColorUtility.TryParseHtmlString("#" + hex, out var color);
+            return color;
+        }
+
+        private static RectTransform NewRect(string name, Transform parent)
         {
             var go = new GameObject(name, typeof(RectTransform));
             go.transform.SetParent(parent, false);
-            Stretch(go.GetComponent<RectTransform>());
-            return go;
+            return go.GetComponent<RectTransform>();
         }
 
         private static void Stretch(RectTransform rect)
@@ -507,101 +502,29 @@ namespace VRoom
             rect.offsetMax = Vector2.zero;
         }
 
-        private void BuildLogin(Transform page)
+        private static void Place(RectTransform rect, float x, float y, float w, float h)
         {
-            Label("Title", page, "VRoom", 130f, FontStyles.Bold, Violet, new Vector2(0f, 190f), new Vector2(800f, 160f));
-            Label("Subtitle", page, "Інтерактивний 3D-конструктор інтер'єру", 40f, FontStyles.Normal, Ink, new Vector2(0f, 90f), new Vector2(900f, 60f));
-
-            // the Google button: white pill with the coloured G and the text
-            _googleButton = MakeButton("Google Button", page, "", 48f, Color.white, Ink, new Vector2(0f, -40f), new Vector2(640f, 130f));
-            var outline = _googleButton.gameObject.AddComponent<Outline>();
-            outline.effectColor = new Color(0.78f, 0.78f, 0.84f);
-            outline.effectDistance = new Vector2(3f, -3f);
-            _googleLabel = _googleButton.GetComponentInChildren<TMP_Text>();
-            _googleLabel.text = "Вхід в Google";
-            _googleLabel.rectTransform.anchoredPosition = new Vector2(50f, 0f);
-            Label("Google G", _googleButton.transform, "<color=#4285F4>G</color>", 80f, FontStyles.Bold, Color.white, new Vector2(-230f, 0f), new Vector2(110f, 110f));
-            _googleButton.onClick.AddListener(() =>
-            {
-                if (bootstrap != null)
-                {
-                    bootstrap.SignInWithGoogle();
-                }
-            });
-
-            _loginStatus = Label("Status", page, "", 30f, FontStyles.Bold, new Color(0.75f, 0.2f, 0.2f), new Vector2(0f, -190f), new Vector2(880f, 110f));
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(w, h);
         }
 
-        private void BuildProjects(Transform page)
+        private Image Rounded(RectTransform rect, Color color, float radius, bool raycast = true)
         {
-            Label("Title", page, "Мої проєкти", 66f, FontStyles.Bold, Violet, new Vector2(0f, 290f), new Vector2(800f, 90f));
-
-            var list = new GameObject("List", typeof(RectTransform));
-            list.transform.SetParent(page, false);
-            _listRoot = list.GetComponent<RectTransform>();
-            _listRoot.anchoredPosition = new Vector2(0f, 190f);
-            _listRoot.sizeDelta = new Vector2(780f, 380f);
-
-            _emptyLabel = Label("Empty", page, "Проєктів ще немає. Створи перший нижче.", 38f, FontStyles.Normal, Ink, new Vector2(0f, 110f), new Vector2(860f, 120f));
-
-            var go = new GameObject("Name Input", typeof(RectTransform), typeof(Image), typeof(TMP_InputField));
-            go.transform.SetParent(page, false);
-            var rect = go.GetComponent<RectTransform>();
-            rect.anchoredPosition = new Vector2(-150f, -170f);
-            rect.sizeDelta = new Vector2(540f, 84f);
-            var image = go.GetComponent<Image>();
+            var image = rect.gameObject.AddComponent<Image>();
             image.sprite = _round;
             image.type = Image.Type.Sliced;
-            image.color = Color.white;
-
-            var area = new GameObject("Text Area", typeof(RectTransform), typeof(RectMask2D));
-            area.transform.SetParent(go.transform, false);
-            var areaRect = area.GetComponent<RectTransform>();
-            areaRect.anchorMin = Vector2.zero;
-            areaRect.anchorMax = Vector2.one;
-            areaRect.offsetMin = new Vector2(24f, 6f);
-            areaRect.offsetMax = new Vector2(-24f, -6f);
-
-            var placeholder = Label("Placeholder", area.transform, "Назва проєкту", 38f, FontStyles.Italic, new Color(0.12f, 0.1f, 0.22f, 0.45f), Vector2.zero, Vector2.zero, TextAlignmentOptions.Left);
-            var text = Label("Text", area.transform, "", 40f, FontStyles.Bold, Ink, Vector2.zero, Vector2.zero, TextAlignmentOptions.Left);
-            foreach (var t in new[] { placeholder, text })
-            {
-                Stretch(t.rectTransform);
-                t.overflowMode = TextOverflowModes.Masking;
-                t.textWrappingMode = TextWrappingModes.NoWrap;
-            }
-
-            _nameInput = go.GetComponent<TMP_InputField>();
-            _nameInput.textViewport = areaRect;
-            _nameInput.textComponent = text;
-            _nameInput.placeholder = placeholder;
-            _nameInput.fontAsset = font;
-            _nameInput.pointSize = 40f;
-            _nameInput.characterLimit = 40;
-            _nameInput.lineType = TMP_InputField.LineType.SingleLine;
-            _nameInput.caretColor = Ink;
-            _nameInput.selectionColor = new Color(0.36f, 0.22f, 0.78f, 0.3f);
-            _nameInput.onSubmit.AddListener(_ => Create());
-
-            _createButton = MakeButton("Create Button", page, "Створити", 40f, Violet, Color.white, new Vector2(300f, -170f), new Vector2(300f, 84f));
-            _createButton.onClick.AddListener(Create);
-
-            var skip = MakeButton("Skip Button", page, "Продовжити без проєкту", 30f, Soft, Ink, new Vector2(0f, -262f), new Vector2(520f, 60f));
-            skip.onClick.AddListener(EnterApartment);
-
-            _projectsStatus = Label("Status", page, "", 28f, FontStyles.Bold, new Color(0.75f, 0.2f, 0.2f), new Vector2(0f, -325f), new Vector2(900f, 50f));
+            image.pixelsPerUnitMultiplier = 24f / Mathf.Max(4f, radius);
+            image.color = color;
+            image.raycastTarget = raycast;
+            return image;
         }
 
-        // ---------------------------------------------------------------- small UI helpers
-
-        private TMP_Text Label(string name, Transform parent, string text, float size, FontStyles style, Color color, Vector2 pos, Vector2 dim, TextAlignmentOptions align = TextAlignmentOptions.Center)
+        private TMP_Text Label(Transform parent, string text, float size, Color color, FontStyles style, TextAlignmentOptions align, float x, float y, float w, float h)
         {
-            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
-            go.transform.SetParent(parent, false);
-            var rect = go.GetComponent<RectTransform>();
-            rect.anchoredPosition = pos;
-            rect.sizeDelta = dim;
-            var label = go.GetComponent<TextMeshProUGUI>();
+            var rect = NewRect("Text", parent);
+            Place(rect, x, y, w, h);
+            var label = rect.gameObject.AddComponent<TextMeshProUGUI>();
             label.font = font;
             label.text = text;
             label.fontSize = size;
@@ -609,38 +532,134 @@ namespace VRoom
             label.color = color;
             label.alignment = align;
             label.textWrappingMode = TextWrappingModes.Normal;
-            label.overflowMode = TextOverflowModes.Ellipsis;
+            label.overflowMode = TextOverflowModes.Overflow;
             label.raycastTarget = false;
             return label;
         }
 
-        private Button MakeButton(string name, Transform parent, string text, float size, Color fill, Color textColor, Vector2 pos, Vector2 dim)
+        private Button MakeButton(Transform parent, string name, float x, float y, float w, float h, Color fill, float radius, Action click)
         {
-            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
-            go.transform.SetParent(parent, false);
-            var rect = go.GetComponent<RectTransform>();
-            rect.anchoredPosition = pos;
-            rect.sizeDelta = dim;
-            var image = go.GetComponent<Image>();
-            image.sprite = _round;
-            image.type = Image.Type.Sliced;
-            image.color = Color.white;
-            var button = go.GetComponent<Button>();
+            var rect = NewRect(name, parent);
+            Place(rect, x, y, w, h);
+            var image = Rounded(rect, Color.white, radius);
+            var button = rect.gameObject.AddComponent<Button>();
             button.targetGraphic = image;
             var colors = button.colors;
             colors.normalColor = fill;
-            colors.highlightedColor = Color.Lerp(fill, Color.black, 0.07f);
-            colors.pressedColor = Color.Lerp(fill, Color.black, 0.22f);
-            colors.disabledColor = new Color(0.8f, 0.8f, 0.84f);
+            colors.highlightedColor = Color.Lerp(fill, Color.white, 0.12f);
+            colors.pressedColor = Color.Lerp(fill, Color.black, 0.25f);
+            colors.disabledColor = Color.Lerp(fill, Bg, 0.5f);
             colors.fadeDuration = 0.08f;
             button.colors = colors;
-            Label("Label", go.transform, text, size, FontStyles.Bold, textColor, Vector2.zero, dim - new Vector2(24f, 8f));
+            if (click != null)
+            {
+                button.onClick.AddListener(() => click());
+            }
+
             return button;
         }
 
-        private static Sprite MakeRoundedSprite()
+        // A button with only a violet-grey outline.
+        private Button OutlineButton(Transform parent, string name, float x, float y, float w, float h, string icon, string label, Action click)
         {
-            const int size = 64, radius = 24;
+            var button = MakeButton(parent, name, x, y, w, h, Line, h * 0.5f, click);
+            var inner = NewRect("Inner", button.transform);
+            Place(inner, 2f, 2f, w - 4f, h - 4f);
+            Rounded(inner, Bg, h * 0.5f - 2f, false);
+            var textX = 0f;
+            if (icon != null)
+            {
+                var iconRect = NewRect("Icon", button.transform);
+                Place(iconRect, w * 0.5f - 190f, h * 0.5f - 18f, 36f, 36f);
+                var image = iconRect.gameObject.AddComponent<Image>();
+                image.sprite = Icon(icon);
+                image.color = TextC;
+                image.raycastTarget = false;
+                textX = 20f;
+            }
+
+            Label(button.transform, label, 28f, TextC, FontStyles.Normal, TextAlignmentOptions.Center, textX, (h - 44f) * 0.5f, w, 44f);
+            return button;
+        }
+
+        private void Rule(Transform parent, float x, float y, float w)
+        {
+            var rect = NewRect("Rule", parent);
+            Place(rect, x, y, w, 2f);
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = Line;
+            image.raycastTarget = false;
+        }
+
+        // A small info card with an icon, a bold line and a muted one.
+        private void Card(Transform parent, float x, float y, float w, float h, string icon, string title, string body, bool accentTitle)
+        {
+            var rect = NewRect("Card " + title, parent);
+            Place(rect, x, y, w, h);
+            Rounded(rect, new Color(0.08f, 0.075f, 0.14f, 0.92f), 28f, false);
+            var iconRect = NewRect("Icon", rect);
+            Place(iconRect, 26f, h * 0.5f - 28f, 56f, 56f);
+            var image = iconRect.gameObject.AddComponent<Image>();
+            image.sprite = Icon(icon);
+            image.color = Accent;
+            image.raycastTarget = false;
+            Label(rect, title, 26f, accentTitle ? Accent : TextC, FontStyles.Bold, TextAlignmentOptions.Left, 104f, 18f, w - 130f, 36f);
+            Label(rect, body, 20f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 104f, 56f, w - 130f, 50f);
+        }
+
+        private TMP_InputField Field(Transform parent, float x, float y, float w, float h, string hint, bool password)
+        {
+            var rect = NewRect("Field", parent);
+            Place(rect, x, y, w, h);
+            var image = Rounded(rect, PanelHi, 24f);
+            var area = NewRect("Text Area", rect);
+            Stretch(area);
+            area.offsetMin = new Vector2(24f, 6f);
+            area.offsetMax = new Vector2(-24f, -6f);
+            area.gameObject.AddComponent<RectMask2D>();
+
+            var placeholder = Label(area, hint, 28f, new Color(Muted.r, Muted.g, Muted.b, 0.6f), FontStyles.Italic, TextAlignmentOptions.Left, 0f, 0f, 0f, 0f);
+            var text = Label(area, "", 30f, TextC, FontStyles.Normal, TextAlignmentOptions.Left, 0f, 0f, 0f, 0f);
+            foreach (var t in new[] { placeholder, text })
+            {
+                Stretch(t.rectTransform);
+                t.overflowMode = TextOverflowModes.Masking;
+                t.textWrappingMode = TextWrappingModes.NoWrap;
+            }
+
+            var input = rect.gameObject.AddComponent<TMP_InputField>();
+            input.targetGraphic = image;
+            input.textViewport = area;
+            input.textComponent = text;
+            input.placeholder = placeholder;
+            input.fontAsset = font;
+            input.pointSize = 30f;
+            input.lineType = TMP_InputField.LineType.SingleLine;
+            input.contentType = password ? TMP_InputField.ContentType.Password : TMP_InputField.ContentType.Standard;
+            input.caretColor = TextC;
+            input.selectionColor = new Color(Accent.r, Accent.g, Accent.b, 0.4f);
+            return input;
+        }
+
+        // ---------------------------------------------------------------- pictures
+
+        private static Sprite LoadSprite(string resource)
+        {
+            var asset = Resources.Load<TextAsset>(resource);
+            if (asset == null)
+            {
+                return null;
+            }
+
+            var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            return texture.LoadImage(asset.bytes)
+                ? Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f), 100f)
+                : null;
+        }
+
+        private static Sprite MakeRounded(int radius)
+        {
+            const int size = 64;
             var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             var pixels = new Color32[size * size];
             for (var y = 0; y < size; y++)
@@ -657,6 +676,145 @@ namespace VRoom
             texture.SetPixels32(pixels);
             texture.Apply();
             return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
+        }
+
+        private static Sprite MakeGlow()
+        {
+            const int size = 128;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color32[size * size];
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    var d = Vector2.Distance(new Vector2(x, y), new Vector2(size * 0.5f, size * 0.5f)) / (size * 0.5f);
+                    var a = Mathf.Clamp01(1f - d);
+                    a *= a;
+                    pixels[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        // Simple line icons (white, tinted by the Image), drawn from polylines on a 96 x 96 grid.
+        private Sprite Icon(string name)
+        {
+            if (_icons.TryGetValue(name, out var cached))
+            {
+                return cached;
+            }
+
+            var lines = new List<Vector2[]>();
+            Vector2 P(float x, float y) => new Vector2(x, y);
+            Vector2[] Arc(float cx, float cy, float r, float a0, float a1)
+            {
+                var pts = new Vector2[17];
+                for (var i = 0; i < pts.Length; i++)
+                {
+                    var a = Mathf.Deg2Rad * Mathf.Lerp(a0, a1, i / 16f);
+                    pts[i] = P(cx + Mathf.Cos(a) * r, cy + Mathf.Sin(a) * r);
+                }
+
+                return pts;
+            }
+
+            switch (name)
+            {
+                case "close":
+                    lines.Add(new[] { P(20, 20), P(76, 76) });
+                    lines.Add(new[] { P(76, 20), P(20, 76) });
+                    break;
+                case "check":
+                    lines.Add(new[] { P(18, 50), P(40, 28), P(78, 72) });
+                    break;
+                case "chevron":
+                    lines.Add(new[] { P(34, 18), P(64, 48), P(34, 78) });
+                    break;
+                case "shield":
+                    lines.Add(new[] { P(48, 88), P(16, 76), P(16, 48), P(48, 8), P(80, 48), P(80, 76), P(48, 88) });
+                    lines.Add(new[] { P(34, 50), P(46, 38), P(64, 62) });
+                    break;
+                case "mail":
+                    lines.Add(new[] { P(10, 24), P(86, 24), P(86, 72), P(10, 72), P(10, 24) });
+                    lines.Add(new[] { P(10, 72), P(48, 44), P(86, 72) });
+                    break;
+                case "vr":
+                    lines.Add(new[] { P(8, 32), P(88, 32), P(88, 66), P(62, 66), P(54, 54), P(42, 54), P(34, 66), P(8, 66), P(8, 32) });
+                    lines.Add(Arc(26, 50, 7, 0, 360));
+                    lines.Add(Arc(70, 50, 7, 0, 360));
+                    break;
+                case "cube":
+                    {
+                        var hex = new Vector2[7];
+                        for (var i = 0; i <= 6; i++)
+                        {
+                            var a = Mathf.Deg2Rad * (30f + 60f * i);
+                            hex[i] = P(48 + Mathf.Cos(a) * 38f, 48 + Mathf.Sin(a) * 38f);
+                        }
+
+                        lines.Add(hex);
+                        lines.Add(new[] { P(48, 48), hex[1] });
+                        lines.Add(new[] { P(48, 48), hex[3] });
+                        lines.Add(new[] { P(48, 48), hex[5] });
+                        break;
+                    }
+                case "cloud":
+                    lines.Add(Arc(34, 44, 16, 90, 270));
+                    lines.Add(Arc(48, 54, 24, 160, 20));
+                    lines.Add(new[] { P(34, 28), P(70, 28) });
+                    lines.Add(Arc(66, 46, 18, -90, 90));
+                    break;
+                case "bolt":
+                    lines.Add(new[] { P(56, 90), P(24, 48), P(46, 48), P(38, 6), P(72, 54), P(50, 54), P(56, 90) });
+                    break;
+                case "folder":
+                    lines.Add(new[] { P(8, 20), P(8, 76), P(38, 76), P(46, 64), P(88, 64), P(88, 20), P(8, 20) });
+                    break;
+                case "bulb":
+                    lines.Add(Arc(48, 58, 24, 140, 400));
+                    lines.Add(new[] { P(38, 34), P(58, 34) });
+                    lines.Add(new[] { P(40, 26), P(56, 26) });
+                    break;
+            }
+
+            const int n = 96;
+            const float half = 3.2f;
+            var pixels = new Color32[n * n];
+            for (var y = 0; y < n; y++)
+            {
+                for (var x = 0; x < n; x++)
+                {
+                    var best = float.MaxValue;
+                    var p = P(x + 0.5f, y + 0.5f);
+                    foreach (var poly in lines)
+                    {
+                        for (var i = 0; i + 1 < poly.Length; i++)
+                        {
+                            best = Mathf.Min(best, SegmentDistance(p, poly[i], poly[i + 1]));
+                        }
+                    }
+
+                    pixels[y * n + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(half + 0.7f - best));
+                }
+            }
+
+            var texture = new Texture2D(n, n, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            var sprite = Sprite.Create(texture, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100f);
+            _icons[name] = sprite;
+            return sprite;
+        }
+
+        private static float SegmentDistance(Vector2 p, Vector2 a, Vector2 b)
+        {
+            var ab = b - a;
+            var len2 = ab.sqrMagnitude;
+            var t = len2 < 1e-6f ? 0f : Mathf.Clamp01(Vector2.Dot(p - a, ab) / len2);
+            return Vector2.Distance(p, a + ab * t);
         }
     }
 }

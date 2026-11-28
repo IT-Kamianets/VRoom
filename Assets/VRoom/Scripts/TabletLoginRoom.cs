@@ -81,6 +81,7 @@ namespace VRoom
             BuildLoading();
             BuildLogin();
             BuildStart();
+            CheckForUpdate();
             SetPage(Page.Loading);
         }
 
@@ -89,6 +90,12 @@ namespace VRoom
             if (_entered)
             {
                 return;
+            }
+
+            if (_update != null && !_updateAsked && _modal == null && _page != Page.Loading)
+            {
+                _updateAsked = true;
+                ShowUpdateModal();
             }
 
             if (bootstrap != null && bootstrap.IsSignedIn)
@@ -218,6 +225,51 @@ namespace VRoom
             var builder = new GameObject("ApartmentWallBuilder").AddComponent<ApartmentWallBuilder>();
             builder.UseShell = true;   // the editor screen replaces the old window
             builder.gameObject.AddComponent<EditorShell>().Init(builder, font);
+        }
+
+        // ---------------------------------------------------------------- updates
+
+        private AppUpdater.Info _update;
+        private bool _updateAsked, _updating;
+
+        private async void CheckForUpdate()
+        {
+            if (Application.isEditor)
+            {
+                return;   // the editor always runs the project itself
+            }
+
+            _update = await AppUpdater.CheckAsync();
+        }
+
+        private void ShowUpdateModal()
+        {
+            var card = OpenModal("Доступне оновлення", 400f);
+            Label(card, "Вийшла нова версія VRoom " + _update.Version + " (у вас " + Application.version + "). Оновити зараз? Гра закриється й відкриється знову вже оновленою.", 26f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 48f, 120f, 664f, 130f);
+            var later = MakeButton(card, "Later", 48f, 270f, 320f, 76f, PanelHi, 38f, () => { if (!_updating) CloseModal(); });
+            Label(later.transform, "Пізніше", 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
+            var now = MakeButton(card, "Now", 392f, 270f, 320f, 76f, Accent, 38f, StartUpdate);
+            Label(now.transform, "Оновити зараз", 28f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
+            _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -360f);
+        }
+
+        private async void StartUpdate()
+        {
+            if (_updating)
+            {
+                return;
+            }
+
+            _updating = true;
+            _modalStatus.color = Muted;
+            var error = await AppUpdater.InstallAsync(_update, p => { if (_modalStatus != null) _modalStatus.text = "Завантажуємо… " + Mathf.RoundToInt(p * 100f) + "%"; });
+            if (error != null && _modalStatus != null)
+            {
+                _modalStatus.color = Bad;
+                _modalStatus.text = error;
+            }
+
+            _updating = false;
         }
 
         // ---------------------------------------------------------------- the canvas and the shared parts

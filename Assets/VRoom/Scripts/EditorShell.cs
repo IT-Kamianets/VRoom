@@ -411,7 +411,7 @@ namespace VRoom
             }
 
             // right side: undo and save, and the account circle
-            var right = MakeRect("Right", bar, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-640f, -30f), new Vector2(-24f, 30f));
+            var right = MakeRect("Right", bar, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-760f, -30f), new Vector2(-24f, 30f));
             var rl = right.gameObject.AddComponent<HorizontalLayoutGroup>();
             rl.spacing = 14f;
             rl.childAlignment = TextAnchor.MiddleRight;
@@ -422,6 +422,8 @@ namespace VRoom
             SideButton(right, "Оновити", 150f, PanelHi, TextC, () => _b.OpenProjectAt(_b.CurrentProject));
             _undoButton = SideButton(right, "Назад", 130f, PanelHi, TextC, () => _b.UiUndo());
             SideButton(right, "Зберегти", 180f, Accent, Color.white, () => _b.SaveNow());
+            var exit = SideButton(right, "×", 60f, PanelHi, Bad, AskQuit);
+            exit.GetComponentInChildren<TMP_Text>().fontSize = 44f;
             var avatar = MakeRect("Avatar", right, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
             avatar.sizeDelta = new Vector2(60f, 60f);
             Fill(avatar, Hex("3B3664"), true, false);
@@ -434,6 +436,7 @@ namespace VRoom
             _avatarPerson.raycastTarget = false;
             RefreshAvatar();
             LoadUserName();
+            exit.transform.SetAsLastSibling();   // the cross is the right-most, after the avatar
         }
 
         TMP_Text _avatarLetter;
@@ -617,6 +620,32 @@ namespace VRoom
             t.rectTransform.anchoredPosition = new Vector2(x, 0f);
             t.rectTransform.sizeDelta = new Vector2(width, 60f);
             return t;
+        }
+
+        GameObject _quitDialog;
+
+        // "Are you sure?" before closing the game.
+        void AskQuit()
+        {
+            if (_quitDialog != null) return;
+            var dim = MakeRect("Quit Dialog", Root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _quitDialog = dim.gameObject;
+            Fill(dim, new Color(0.02f, 0.02f, 0.06f, 0.72f), false);
+            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-300f, -150f), new Vector2(300f, 150f));
+            Fill(card, Panel, true);
+            var body = Stack(card, "Body", 16f, new RectOffset(36, 36, 32, 32));
+            Stretch(body);
+            Text(body, "Вийти з VRoom?", 36f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 54f);
+            Text(body, "Ви впевнені, що хочете закрити гру? Усе збережене залишиться.", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            Btn(body, "Так, вийти", 62f, Accent, Color.white, () =>
+            {
+#if UNITY_EDITOR
+                UnityEditor.EditorApplication.isPlaying = false;
+#else
+                Application.Quit();
+#endif
+            }, 24f);
+            Btn(body, "Залишитись", 56f, PanelHi, TextC, () => { Destroy(_quitDialog); _quitDialog = null; }, 22f);
         }
 
         void BuildToast()

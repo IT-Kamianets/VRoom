@@ -264,7 +264,7 @@ namespace VRoom
             }
 
             // close button
-            var close = MakeButton(page, "Close", 1832f, 36f, 56f, 56f, PanelHi, 28f, () => Application.Quit());
+            var close = MakeButton(page, "Close", 1832f, 36f, 56f, 56f, PanelHi, 28f, AskQuit);
             var closeIcon = NewRect("Icon", close.transform);
             Place(closeIcon, 14f, 14f, 28f, 28f);
             var closeImage = closeIcon.gameObject.AddComponent<Image>();
@@ -420,6 +420,26 @@ namespace VRoom
             }
 
             _emailField = _passwordField = _nameField = null;
+        }
+
+        // "Are you sure?" before closing the game.
+        private void AskQuit()
+        {
+            var card = OpenModal("Вийти з VRoom?", 330f);
+            Label(card, "Ви впевнені, що хочете закрити гру? Усе збережене залишиться.", 26f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 48f, 120f, 664f, 80f);
+            var stay = MakeButton(card, "Stay", 48f, 220f, 320f, 76f, PanelHi, 38f, CloseModal);
+            Label(stay.transform, "Залишитись", 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
+            var quit = MakeButton(card, "Quit", 392f, 220f, 320f, 76f, Accent, 38f, QuitGame);
+            Label(quit.transform, "Так, вийти", 28f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
+        }
+
+        private static void QuitGame()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         private void OpenEmailModal()

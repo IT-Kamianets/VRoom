@@ -171,11 +171,11 @@ namespace VRoom
             if (_win != null && _bg != null) return;
             _bg = Tex(new Color(0.10f, 0.12f, 0.20f, 0.96f));
             _fieldBg = Tex(Color.white);
-            _btnBg = Tex(new Color(0.95f, 0.62f, 0.10f));
+            _btnBg = Tex(new Color(0.58f, 0.40f, 0.96f));
             _btn2Bg = Tex(new Color(0.75f, 0.78f, 0.88f));
             _win = new GUIStyle(GUI.skin.window) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter, padding = new RectOffset(24, 24, 56, 20) };
             _win.normal.background = _win.onNormal.background = _bg;
-            _win.normal.textColor = _win.onNormal.textColor = new Color(1f, 0.8f, 0.3f);
+            _win.normal.textColor = _win.onNormal.textColor = new Color(0.78f, 0.68f, 1f);
             _label = new GUIStyle(GUI.skin.label) { fontSize = 20, margin = new RectOffset(0, 0, 8, 2) };
             _label.normal.textColor = Color.white;
             _field = new GUIStyle(GUI.skin.textField) { fontSize = 24, alignment = TextAnchor.MiddleLeft };
@@ -380,7 +380,9 @@ namespace VRoom
             var mat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
             mat.color = wallColor;
             _wall.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            TwoSided(mat);
             UpdateFloorAndCollider(pts, wallMesh);
+            ApplyLayerView();
             if (Dragging) return;   // the camera stays still while dragging
             if (_plan2D) FramePlan(pts);
             else if (_camMode == CamMode.Overview) FrameCamera(pts);
@@ -396,7 +398,7 @@ namespace VRoom
         // A backdrop that makes the light walls readable: a deep navy sky, a slate-blue ground they stand on, and a haze where the two meet.
         void CreateBackdrop()
         {
-            var sky = new Color(0.13f, 0.17f, 0.27f);   // deep navy: the light walls stand out against it
+            var sky = new Color(0.045f, 0.05f, 0.12f);   // very dark navy like the site: the light walls stand out against it
             var cam = Camera.main;
             if (cam != null)
             {
@@ -417,7 +419,7 @@ namespace VRoom
             ground.transform.position = new Vector3(0f, -0.02f, 0f);
             ground.transform.localScale = new Vector3(60f, 1f, 60f);   // 600 x 600 m
             var mat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
-            mat.color = new Color(0.20f, 0.25f, 0.36f);
+            mat.color = new Color(0.075f, 0.09f, 0.20f);
             mat.SetFloat("_Smoothness", 0.1f);
             ground.GetComponent<Renderer>().sharedMaterial = mat;
         }

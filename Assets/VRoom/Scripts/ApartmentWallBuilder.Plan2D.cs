@@ -193,14 +193,14 @@ namespace VRoom
                     var a = WorldToGui(cam, pts[i]);
                     var b = WorldToGui(cam, pts[i + 1]);
                     bool sel = i == _selected;
-                    Line(a, b, (sel ? 6f : 3f) * s, sel ? new Color(1f, 0.62f, 0.10f) : new Color(0.35f, 0.85f, 1f));
+                    Line(a, b, (sel ? 6f : 3f) * s, sel ? new Color(0.58f, 0.40f, 0.96f) : new Color(0.45f, 0.70f, 1f));
 
                     var wdir = (pts[i + 1] - pts[i]);
                     var outward = wdir.sqrMagnitude < 1e-6f ? Vector2.zero : new Vector2(wdir.y, wdir.x).normalized * 36f * s;
                     var mid = (a + b) * 0.5f + outward;
                     var lr = new Rect(mid.x - 50f * s, mid.y - 17f * s, 100f * s, 34f * s);
                     Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.85f));
-                    GUI.color = sel ? new Color(1f, 0.8f, 0.3f) : Color.white;
+                    GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : Color.white;
                     GUI.Label(lr, wdir.magnitude.ToString("0.00", CultureInfo.InvariantCulture) + " м", _planLabel);
                 }
 
@@ -208,8 +208,8 @@ namespace VRoom
                 {
                     var p = WorldToGui(cam, pts[j]);
                     bool active = j == _dragCorner;
-                    Box(new Rect(p.x - hs * 0.5f, p.y - hs * 0.5f, hs, hs), new Color(1f, 0.62f, 0.10f));
-                    Box(new Rect(p.x - hs * 0.5f + 3f * s, p.y - hs * 0.5f + 3f * s, hs - 6f * s, hs - 6f * s), active ? new Color(1f, 0.8f, 0.3f) : Color.white);
+                    Box(new Rect(p.x - hs * 0.5f, p.y - hs * 0.5f, hs, hs), new Color(0.58f, 0.40f, 0.96f));
+                    Box(new Rect(p.x - hs * 0.5f + 3f * s, p.y - hs * 0.5f + 3f * s, hs - 6f * s, hs - 6f * s), active ? new Color(0.78f, 0.68f, 1f) : Color.white);
                 }
             }
 

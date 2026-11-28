@@ -69,8 +69,16 @@ namespace VRoom
 
         // ---------------------------------------------------------------- views
 
-        public void SetPlan(bool on) { if (Ready && on != _plan2D) TogglePlan(); }
-        public void SetViewMode(int mode) { if (Ready) SetMode((CamMode)mode); }
+        /// <summary>Fits the view again after the area it is drawn in changed size.</summary>
+        public void Reframe()
+        {
+            if (!Ready || _walls.Count == 0) return;
+            if (_plan2D) FramePlan(Points());
+            else if (_camMode == CamMode.Overview) FrameCamera(Points());
+        }
+
+        public void SetPlan(bool on) { if (Ready && on != _plan2D) TogglePlan(); Version++; }
+        public void SetViewMode(int mode) { if (Ready) SetMode((CamMode)mode); Version++; }
 
         // ---------------------------------------------------------------- history and walls
 
@@ -105,6 +113,43 @@ namespace VRoom
         {
             if (SelectedKind == 2) DeleteSelectedInner();
             else if (SelectedKind == 1) DeleteSelected();
+        }
+
+        // ---------------------------------------------------------------- layer views (viewing pages)
+
+        readonly bool[] _utilities = new bool[5];   // electrical, plumbing, HVAC, gas, low voltage
+
+        /// <summary>0 = simple, 1 = technical infrastructure, 2 = empty.</summary>
+        public int LayerView { get; private set; }
+
+        public bool UtilityOn(int i) => _utilities[i];
+        public void ToggleUtility(int i) { _utilities[i] = !_utilities[i]; Version++; }
+
+        public void SetLayerView(int view)
+        {
+            if (view == LayerView) return;
+            LayerView = view;
+            ApplyLayerView();
+            Version++;
+        }
+
+        // Simple: everything. Technical: walls dimmed and the floor hidden, to show the networks later. Empty: only the exterior walls.
+        void ApplyLayerView()
+        {
+            bool technical = LayerView == 1, empty = LayerView == 2;
+            if (_floor != null) _floor.SetActive(LayerView == 0);
+            if (_innerObject != null)
+            {
+                _innerObject.SetActive(!empty);
+                var r = _innerObject.GetComponent<MeshRenderer>();
+                if (r != null && r.sharedMaterial != null) r.sharedMaterial.color = technical ? new Color(0.50f, 0.55f, 0.78f) : new Color(0.93f, 0.89f, 0.82f);
+            }
+
+            if (_wall != null)
+            {
+                var r = _wall.GetComponent<MeshRenderer>();
+                if (r != null && r.sharedMaterial != null) r.sharedMaterial.color = technical ? new Color(0.58f, 0.62f, 0.84f) : wallColor;
+            }
         }
     }
 }

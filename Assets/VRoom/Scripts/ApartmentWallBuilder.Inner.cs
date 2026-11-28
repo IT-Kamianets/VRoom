@@ -137,6 +137,7 @@ namespace VRoom
             var material = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
             material.color = new Color(0.93f, 0.89f, 0.82f);
             _innerObject.GetComponent<MeshRenderer>().sharedMaterial = material;
+            TwoSided(material);
         }
 
         // ---------------------------------------------------------------- the 2D plan: drawing, picking, dragging
@@ -159,20 +160,20 @@ namespace VRoom
                 var a = WorldToGui(cam, new Vector2(w.x1, w.z1));
                 var b = WorldToGui(cam, new Vector2(w.x2, w.z2));
                 bool sel = i == _selInner;
-                Line(a, b, (sel ? 6f : 4f) * s, sel ? new Color(1f, 0.62f, 0.10f) : new Color(1f, 0.88f, 0.45f));
+                Line(a, b, (sel ? 6f : 4f) * s, sel ? new Color(0.58f, 0.40f, 0.96f) : new Color(0.70f, 0.78f, 1f));
 
                 var dir = new Vector2(w.x2 - w.x1, w.z2 - w.z1);
                 var mid = (a + b) * 0.5f;
                 if (dir.sqrMagnitude > 1e-6f) mid += new Vector2(dir.y, dir.x).normalized * 24f * s;
                 var lr = new Rect(mid.x - 44f * s, mid.y - 14f * s, 88f * s, 28f * s);
                 Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.8f));
-                GUI.color = sel ? new Color(1f, 0.8f, 0.3f) : new Color(1f, 0.92f, 0.6f);
+                GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : new Color(0.85f, 0.88f, 1f);
                 GUI.Label(lr, dir.magnitude.ToString("0.00", CultureInfo.InvariantCulture), _planLabel);
 
                 float es = 12f * s;
                 foreach (var p in new[] { a, b })
                 {
-                    Box(new Rect(p.x - es * 0.5f, p.y - es * 0.5f, es, es), new Color(0.35f, 0.85f, 1f));
+                    Box(new Rect(p.x - es * 0.5f, p.y - es * 0.5f, es, es), new Color(0.45f, 0.70f, 1f));
                 }
             }
 

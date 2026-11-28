@@ -17,20 +17,20 @@ namespace VRoom
     public class EditorShell : MonoBehaviour
     {
         // sizes in reference pixels (the canvas scales from 1920 x 1080)
-        const float TopH = 88f, BottomH = 104f, RailW = 120f, LeftW = 360f, RightW = 360f, ToolbarH = 76f;
+        const float TopH = 88f, BottomH = 104f, RailW = 120f, LeftW = 360f, RightW = 0f, ToolbarH = 76f;
 
-        static readonly Color Bg = Hex("0D0F17");
-        static readonly Color Panel = Hex("151927");
-        static readonly Color PanelHi = Hex("1D2233");
-        static readonly Color Line = Hex("2A3046");
-        static readonly Color Accent = Hex("E9573F");
-        static readonly Color AccentDim = Hex("3B1E1D");
-        static readonly Color TextC = Hex("F2F3F7");
-        static readonly Color Muted = Hex("8C93A8");
+        static readonly Color Bg = Hex("0B0B18");
+        static readonly Color Panel = Hex("151422");
+        static readonly Color PanelHi = Hex("1F1D33");
+        static readonly Color Line = Hex("2C2A45");
+        static readonly Color Accent = Hex("9269EF");
+        static readonly Color AccentDim = Hex("2A2254");
+        static readonly Color TextC = Hex("F3F1FF");
+        static readonly Color Muted = Hex("A19CB8");
         static readonly Color Good = Hex("66D19E");
         static readonly Color Bad = Hex("FF7B7B");
 
-        enum Page { Projects, Objects, Room, Materials, Styles, Settings, View, Help }
+        enum Page { ViewSimple, ViewTech, ViewEmpty, EditFurniture, EditTech, EditWalls }
 
         ApartmentWallBuilder _b;
         TMP_FontAsset _font;
@@ -45,7 +45,7 @@ namespace VRoom
         readonly List<Button> _railButtons = new List<Button>();
         readonly List<Button> _toolbarButtons = new List<Button>();
 
-        Page _page = Page.Room;
+        Page _page = Page.EditWalls;
         int _tab = 1;
         int _lastVersion = -1;
         string _lastMessage = "";
@@ -60,10 +60,24 @@ namespace VRoom
         TMP_Text _roomStatus;
         Button _buildButton;
 
-        static readonly string[] TabNames = { "Проєкт", "Редагування", "Вигляд", "Довідка" };
-        static readonly Page[] RailPages = { Page.Objects, Page.Room, Page.Materials, Page.Styles, Page.Settings };
-        static readonly string[] RailNames = { "Об'єкти", "Кімната", "Матеріали", "Стилі", "Налаштування" };
-        static readonly string[] RailIcons = { "cube", "room", "material", "style", "gear" };
+        // two modes, three pages each: viewing (simple / technical infrastructure / empty) and editing (furniture / technical infrastructure / walls)
+        static readonly string[] TabNames = { "Перегляд", "Редагування" };
+        static readonly Page[][] RailPages =
+        {
+            new[] { Page.ViewSimple, Page.ViewTech, Page.ViewEmpty },
+            new[] { Page.EditFurniture, Page.EditTech, Page.EditWalls },
+        };
+        static readonly string[][] RailNames =
+        {
+            new[] { "Простий", "Інфра-структура", "Порожній" },
+            new[] { "Меблі", "Інфра-структура", "Стіни" },
+        };
+        static readonly string[][] RailIcons =
+        {
+            new[] { "cube", "gear", "room" },
+            new[] { "cube", "gear", "room" },
+        };
+        static readonly string[] UtilityNames = { "Електрика", "Сантехніка", "ОВК: опалення, вентиляція", "Газ", "Слабкострумові мережі" };
 
         static Color Hex(string hex)
         {
@@ -94,16 +108,17 @@ namespace VRoom
             BuildCanvas();
             BuildTopBar();
             BuildRail();
-            var left = MakePanel("Left Panel", new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(RailW, BottomH), new Vector2(RailW + LeftW, -TopH));
+            var left = _leftPanel = MakePanel("Left Panel", new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(RailW, BottomH), new Vector2(RailW + LeftW, -TopH));
             _leftBody = Stack(left, "Left Body", 14f, new RectOffset(24, 24, 24, 24));
             Stretch(_leftBody);
             var right = MakePanel("Right Panel", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-RightW, BottomH), new Vector2(0f, -TopH));
+            right.gameObject.SetActive(false);   // the properties panel is removed
             _rightBody = Stack(right, "Right Body", 14f, new RectOffset(24, 24, 24, 24));
             Stretch(_rightBody);
             BuildToolbar();
             BuildBottomBar();
             BuildToast();
-            ShowPage(Page.Room, 1);
+            ShowPage(Page.EditWalls);
             RefreshAll();
         }
 
@@ -115,7 +130,7 @@ namespace VRoom
             if (!_firstPageChosen && Time.frameCount > 4)
             {
                 _firstPageChosen = true;
-                if (!_b.Ready) ShowPage(Page.Projects, 0);
+                if (!_b.Ready) _b.CreateProjectNamed("Моя квартира");   // the first time there is no project yet
             }
 
             if (_b.Version != _lastVersion)
@@ -142,7 +157,7 @@ namespace VRoom
             if (Time.unscaledTime - _rightBuiltAt > 0.12f)
             {
                 _rightBuiltAt = Time.unscaledTime;
-                BuildRight();
+                // properties panel removed
             }
 
             _toast.transform.parent.gameObject.SetActive(Time.unscaledTime < _toastUntil);
@@ -163,7 +178,7 @@ namespace VRoom
             var cam = Camera.main;
             if (cam == null || _canvas == null) return;
             float k = _canvas.scaleFactor;
-            float x0 = (RailW + LeftW) * k / Screen.width;
+            float x0 = (RailW + (_leftOpen ? LeftW : 0f)) * k / Screen.width;
             float x1 = 1f - RightW * k / Screen.width;
             float y0 = BottomH * k / Screen.height;
             float y1 = 1f - (TopH + ToolbarH) * k / Screen.height;
@@ -382,7 +397,7 @@ namespace VRoom
             title.rectTransform.anchoredPosition = new Vector2(100f, 0f);
             title.rectTransform.sizeDelta = new Vector2(200f, 60f);
 
-            var tabs = MakeRect("Tabs", bar, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(330f, -30f), new Vector2(330f + 4 * 196f, 30f));
+            var tabs = MakeRect("Tabs", bar, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(330f, -30f), new Vector2(330f + TabNames.Length * 250f, 30f));
             var layout = tabs.gameObject.AddComponent<HorizontalLayoutGroup>();
             layout.spacing = 12f;
             layout.childControlWidth = true;
@@ -409,9 +424,56 @@ namespace VRoom
             SideButton(right, "Зберегти", 180f, Accent, Color.white, () => _b.SaveNow());
             var avatar = MakeRect("Avatar", right, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
             avatar.sizeDelta = new Vector2(60f, 60f);
-            Fill(avatar, Hex("3A3F55"), true, false);
-            var letter = Text(avatar, "Я", 30f, TextC, FontStyles.Bold, TextAlignmentOptions.Center);
-            Stretch(letter.rectTransform);
+            Fill(avatar, Hex("3B3664"), true, false);
+            _avatarLetter = Text(avatar, "", 30f, TextC, FontStyles.Bold, TextAlignmentOptions.Center);
+            Stretch(_avatarLetter.rectTransform);
+            var person = MakeRect("Person", avatar, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-20f, -20f), new Vector2(20f, 20f));
+            _avatarPerson = person.gameObject.AddComponent<Image>();
+            _avatarPerson.sprite = Icon("user");
+            _avatarPerson.color = TextC;
+            _avatarPerson.raycastTarget = false;
+            RefreshAvatar();
+            LoadUserName();
+        }
+
+        TMP_Text _avatarLetter;
+        Image _avatarPerson;
+        string _userName = "";
+
+        // First letter of the signed-in name (or email); a little person for a guest.
+        void RefreshAvatar()
+        {
+            if (_avatarLetter == null) return;
+            bool has = !string.IsNullOrEmpty(_userName);
+            _avatarLetter.text = has ? _userName.Substring(0, 1).ToUpperInvariant() : "";
+            _avatarPerson.gameObject.SetActive(!has);
+        }
+
+        [Serializable] class LookupUser { public string displayName; public string email; }
+        [Serializable] class LookupReply { public LookupUser[] users; }
+
+        async void LoadUserName()
+        {
+            try
+            {
+                var fb = ITKamianets.Engine.Firebase.EngineFirebase.Current;
+                if (fb == null || !fb.Auth.IsSignedIn) return;
+                var token = await fb.Auth.GetIdTokenAsync();
+                using (var req = new UnityEngine.Networking.UnityWebRequest("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + fb.Config.ApiKey, "POST"))
+                {
+                    req.uploadHandler = new UnityEngine.Networking.UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes("{\"idToken\":\"" + token + "\"}"));
+                    req.downloadHandler = new UnityEngine.Networking.DownloadHandlerBuffer();
+                    req.SetRequestHeader("Content-Type", "application/json");
+                    var op = req.SendWebRequest();
+                    while (!op.isDone) await System.Threading.Tasks.Task.Yield();
+                    if (req.result != UnityEngine.Networking.UnityWebRequest.Result.Success) return;
+                    var users = JsonUtility.FromJson<LookupReply>(req.downloadHandler.text)?.users;
+                    if (users == null || users.Length == 0) return;
+                    _userName = !string.IsNullOrWhiteSpace(users[0].displayName) ? users[0].displayName.Trim() : (users[0].email ?? "").Trim();
+                    RefreshAvatar();
+                }
+            }
+            catch (Exception) { }
         }
 
         Button SideButton(Transform parent, string text, float width, Color fill, Color textColor, Action click)
@@ -425,23 +487,33 @@ namespace VRoom
             return b;
         }
 
+        RectTransform _railColumn;
+
         void BuildRail()
         {
             var rail = MakeRect("Rail", Root, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, BottomH), new Vector2(RailW, -TopH));
             Fill(rail, Bg, false);
-            var column = Stack(rail, "Items", 10f, new RectOffset(12, 12, 16, 16));
-            Stretch(column);
-            for (int i = 0; i < RailPages.Length; i++)
+            _railColumn = Stack(rail, "Items", 10f, new RectOffset(12, 12, 16, 16));
+            Stretch(_railColumn);
+            RebuildRail();
+        }
+
+        // The rail lists the three pages of the current mode.
+        void RebuildRail()
+        {
+            Clear(_railColumn);
+            _railButtons.Clear();
+            for (int i = 0; i < RailPages[_tab].Length; i++)
             {
                 int index = i;
-                var b = Btn(column, "", 128f, Bg, TextC, () => ShowPage(RailPages[index], 1), 20f, FontStyles.Normal);
+                var b = Btn(_railColumn, "", 128f, Bg, TextC, () => RailClick(RailPages[_tab][index]), 20f, FontStyles.Normal);
                 var icon = MakeRect("Icon", b.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-22f, -64f), new Vector2(22f, -20f));
                 var im = icon.gameObject.AddComponent<Image>();
-                im.sprite = Icon(RailIcons[i]);
+                im.sprite = Icon(RailIcons[_tab][i]);
                 im.raycastTarget = false;
                 var label = b.GetComponentInChildren<TMP_Text>();
-                label.text = RailNames[i];
-                label.fontSize = 19f;
+                label.text = RailNames[_tab][i];
+                label.fontSize = 18f;
                 label.alignment = TextAlignmentOptions.Bottom;
                 label.rectTransform.offsetMin = new Vector2(0f, 8f);
                 _railButtons.Add(b);
@@ -450,7 +522,7 @@ namespace VRoom
 
         void BuildToolbar()
         {
-            var strip = MakeRect("Toolbar", Root, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(RailW + LeftW, -(TopH + ToolbarH)), new Vector2(-RightW, -TopH));
+            var strip = _toolbar = MakeRect("Toolbar", Root, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(RailW + LeftW, -(TopH + ToolbarH)), new Vector2(-RightW, -TopH));
             Fill(strip, Bg, false);
             var row = MakeRect("Row", strip, Vector2.zero, Vector2.one, new Vector2(10f, 10f), new Vector2(-10f, -10f));
             var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
@@ -566,24 +638,51 @@ namespace VRoom
             _toastUntil = Time.unscaledTime + 4f;
         }
 
-        // ---------------------------------------------------------------- navigation
+        // ---------------------------------------------------------------- navigation: two modes, three pages each
+
+        static int TabOf(Page p) => p <= Page.ViewEmpty ? 0 : 1;
+
+        Page _lastViewPage = Page.ViewSimple, _lastEditPage = Page.EditWalls;
+
+        RectTransform _leftPanel, _toolbar;
+        bool _leftOpen = true;
+
+        void SetLeftOpen(bool open)
+        {
+            _leftOpen = open;
+            if (_leftPanel != null) _leftPanel.parent.gameObject.SetActive(open);   // the parent is the dark background behind the panel
+            if (_toolbar != null) _toolbar.offsetMin = new Vector2(RailW + (open ? LeftW : 0f), _toolbar.offsetMin.y);
+            Canvas.ForceUpdateCanvases();
+            UpdateViewport();
+            _b.Reframe();
+        }
+
+        // Pressing the page that is already open hides its panel; pressing it again (or another page) shows it.
+        void RailClick(Page page)
+        {
+            if (page == _page) { SetLeftOpen(!_leftOpen); return; }
+            SetLeftOpen(true);
+            ShowPage(page);
+        }
 
         void OnTab(int tab)
         {
-            switch (tab)
-            {
-                case 0: ShowPage(Page.Projects, 0); break;
-                case 1: ShowPage(_page == Page.Projects || _page == Page.View || _page == Page.Help ? Page.Room : _page, 1); break;
-                case 2: ShowPage(Page.View, 2); break;
-                default: ShowPage(Page.Help, 3); break;
-            }
+            SetLeftOpen(true);
+            ShowPage(tab == 0 ? _lastViewPage : _lastEditPage);
         }
 
-        void ShowPage(Page page, int tab)
+        void ShowPage(Page page)
         {
+            int tab = TabOf(page);
+            bool tabChanged = tab != _tab || _railButtons.Count == 0;
             _page = page;
             _tab = tab;
-            _confirmDelete = -1;
+            if (tab == 0) _lastViewPage = page; else _lastEditPage = page;
+
+            // what is drawn follows the page: the viewing pages choose the layer view, editing always shows the simple one
+            _b.SetLayerView(page == Page.ViewTech ? 1 : page == Page.ViewEmpty ? 2 : 0);
+
+            if (tabChanged) RebuildRail();
             RefreshChrome();
             BuildLeft();
         }
@@ -591,8 +690,7 @@ namespace VRoom
         void RefreshAll()
         {
             RefreshChrome();
-            if (_page == Page.Projects || _page == Page.View) BuildLeft();
-            else RefreshRoomStatus();
+            if (_page == Page.EditWalls) RefreshRoomStatus(); else BuildLeft();
             _rightSignature = "";   // rebuilt by Update
             RefreshBottom();
         }
@@ -605,9 +703,9 @@ namespace VRoom
                 Tint(_tabButtons[i], on ? AccentDim : PanelHi, on ? Accent : Muted);
             }
 
-            for (int i = 0; i < _railButtons.Count; i++)
+            for (int i = 0; i < _railButtons.Count && i < RailPages[_tab].Length; i++)
             {
-                bool on = _tab == 1 && RailPages[i] == _page;
+                bool on = RailPages[_tab][i] == _page;
                 Tint(_railButtons[i], on ? AccentDim : Bg, on ? Accent : Muted);
                 var icon = _railButtons[i].transform.Find("Icon");
                 if (icon != null) icon.GetComponent<Image>().color = on ? Accent : Muted;
@@ -641,12 +739,12 @@ namespace VRoom
             _buildButton = null;
             switch (_page)
             {
-                case Page.Projects: BuildProjects(); break;
-                case Page.Room: BuildRoom(); break;
-                case Page.Objects: BuildObjects(); break;
-                case Page.View: BuildView(); break;
-                case Page.Help: BuildHelp(); break;
-                default: BuildSoon(_page == Page.Materials ? "Матеріали" : _page == Page.Styles ? "Стилі" : "Налаштування"); break;
+                case Page.ViewSimple: BuildViewSimple(); break;
+                case Page.ViewTech: BuildViewTech(); break;
+                case Page.ViewEmpty: BuildViewEmpty(); break;
+                case Page.EditFurniture: BuildObjects(); break;
+                case Page.EditTech: BuildEditTech(); break;
+                default: BuildRoom(); break;
             }
         }
 
@@ -655,60 +753,9 @@ namespace VRoom
             Text(_leftBody, text, 36f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
         }
 
-        void BuildProjects()
-        {
-            Title("Мої проєкти");
-            if (_b.ProjectCount == 0) Text(_leftBody, "Проєктів ще немає. Створіть перший нижче.", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
-            for (int i = 0; i < _b.ProjectCount; i++)
-            {
-                int index = i;
-                var card = new GameObject("Card", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
-                card.transform.SetParent(_leftBody, false);
-                var im = card.GetComponent<Image>();
-                im.sprite = _round;
-                im.type = Image.Type.Sliced;
-                im.color = i == _b.CurrentProject ? AccentDim : PanelHi;
-                card.GetComponent<LayoutElement>().preferredHeight = 150f;
-                var name = Text(card.transform, _b.ProjectNameAt(i), 26f, TextC, FontStyles.Bold);
-                name.rectTransform.anchorMin = new Vector2(0f, 1f);
-                name.rectTransform.anchorMax = new Vector2(1f, 1f);
-                name.rectTransform.offsetMin = new Vector2(18f, -52f);
-                name.rectTransform.offsetMax = new Vector2(-18f, -10f);
-                var sub = Text(card.transform, _b.WallsIn(i) + " стін" + (_b.ClosedIn(i) ? " · замкнено" : ""), 20f, Muted);
-                sub.rectTransform.anchorMin = new Vector2(0f, 1f);
-                sub.rectTransform.anchorMax = new Vector2(1f, 1f);
-                sub.rectTransform.offsetMin = new Vector2(18f, -86f);
-                sub.rectTransform.offsetMax = new Vector2(-18f, -50f);
-                var buttons = MakeRect("Buttons", card.transform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(14f, 12f), new Vector2(-14f, 58f));
-                var hl = buttons.gameObject.AddComponent<HorizontalLayoutGroup>();
-                hl.spacing = 10f;
-                hl.childControlWidth = true;
-                hl.childControlHeight = true;
-                hl.childForceExpandWidth = true;
-                hl.childForceExpandHeight = true;
-                Btn(buttons, i == _b.CurrentProject ? "Відкрито" : "Відкрити", 46f, i == _b.CurrentProject ? Panel : Accent, Color.white, () => { _b.OpenProjectAt(index); ShowPage(Page.Room, 1); }, 20f);
-                bool sure = _confirmDelete == i;
-                Btn(buttons, sure ? "Точно?" : "Видалити", 46f, sure ? Bad : Panel, sure ? Bg : TextC, () =>
-                {
-                    if (_confirmDelete == index) { _confirmDelete = -1; _b.DeleteProjectAt(index); }
-                    else { _confirmDelete = index; BuildLeft(); }
-                }, 20f);
-            }
-
-            Spacer(_leftBody, 10f);
-            Text(_leftBody, "Назва нового проєкту", 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 30f);
-            Field(_leftBody, "Наприклад, Моя квартира", _newProjectName, 64f, v => _newProjectName = v);
-            Btn(_leftBody, "Створити проєкт", 64f, Accent, Color.white, () =>
-            {
-                _b.CreateProjectNamed(_newProjectName);
-                _newProjectName = "";
-                ShowPage(Page.Room, 1);
-            }, 26f);
-        }
-
         void BuildRoom()
         {
-            Title("Стіни квартири");
+            Title("Стіни");
             _roomStatus = Text(_leftBody, _b.Ready ? RoomHeadline() : "Спочатку відкрийте проєкт: вкладка «Проєкт».", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 56f);
 
             Text(_leftBody, "Ширина стіни, м", 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 28f);
@@ -749,7 +796,7 @@ namespace VRoom
 
         void BuildObjects()
         {
-            Title("Об'єкти");
+            Title("Меблі");
             Field(_leftBody, "Пошук меблів...", "", 60f, null);
             var chips = Row(_leftBody, 50f, 8f);
             foreach (var c in new[] { "Усі", "Дивани", "Ліжка", "Столи" })
@@ -774,42 +821,68 @@ namespace VRoom
             Text(_leftBody, "Меблі з каталогу з'являться тут: перетягнете їх у квартиру.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
         }
 
-        void BuildView()
+        // ---------------------------------------------------------------- viewing pages and the infrastructure page
+
+        // The ways to look at the apartment, shared by the viewing pages.
+        void ModeButtons()
         {
-            Title("Вигляд");
-            string[] names = { "Огляд", "Режим бога", "Ходьба всередині" };
+            string[] names = { "Огляд", "Ходьба всередині" };
+            int[] modes = { 1, 2 };   // overview = flying around the apartment; walking inside
             for (int i = 0; i < names.Length; i++)
             {
-                int index = i;
-                bool on = !_b.Plan2D && _b.ViewModeIndex == i;
-                Btn(_leftBody, names[i], 64f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => { _b.SetViewMode(index); }, 24f);
+                int mode = modes[i];
+                bool on = !_b.Plan2D && (_b.ViewModeIndex == mode || (mode == 1 && _b.ViewModeIndex == 0));
+                Btn(_leftBody, names[i], 60f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.SetViewMode(mode), 23f);
             }
 
-            Btn(_leftBody, "2D план зверху", 64f, _b.Plan2D ? AccentDim : PanelHi, _b.Plan2D ? Accent : TextC, () => _b.SetPlan(!_b.Plan2D), 24f);
-            Spacer(_leftBody, 12f);
-            Text(_leftBody, "Режими перегляду (скоро)", 22f, Muted, FontStyles.Bold, TextAlignmentOptions.Left, 34f);
-            foreach (var n in new[] { "Простий", "Технічна інфраструктура: електрика, сантехніка, ОВК, газ, слабкострумові мережі", "Порожній" })
+            Btn(_leftBody, "2D план зверху", 60f, _b.Plan2D ? AccentDim : PanelHi, _b.Plan2D ? Accent : TextC, () => _b.SetPlan(!_b.Plan2D), 23f);
+        }
+
+        void BuildViewSimple()
+        {
+            Title("Простий вигляд");
+            Text(_leftBody, "Квартира такою, якою вона є: стіни, підлога й, згодом, меблі.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 84f);
+            ModeButtons();
+        }
+
+        void BuildViewEmpty()
+        {
+            Title("Порожній вигляд");
+            Text(_leftBody, "Лише зовнішні стіни: без підлоги, внутрішніх стін і меблів.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 84f);
+            ModeButtons();
+        }
+
+        void BuildViewTech()
+        {
+            Title("Технічна інфраструктура");
+            Text(_leftBody, "Увімкніть шари мереж, які хочете бачити. Стіни стають світлішими й приглушеними.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 84f);
+            for (int i = 0; i < UtilityNames.Length; i++)
             {
-                var b = Btn(_leftBody, n, n.Length > 20 ? 110f : 56f, Panel, Muted, null, 19f, FontStyles.Normal);
-                b.interactable = false;
+                int index = i;
+                bool on = _b.UtilityOn(i);
+                Btn(_leftBody, (on ? "+  " : "") + UtilityNames[i], 58f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.ToggleUtility(index), 21f);
             }
+
+            Text(_leftBody, "Самі мережі з'являться, коли ми їх додамо в редагуванні.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
         }
 
-        void BuildHelp()
-        {
-            Title("Довідка");
-            Text(_leftBody,
-                "Стіни: введіть ширину, висоту й кут і натисніть «Побудувати стіну». Кут 270° — внутрішній кут назовні.\n\n" +
-                "2D план: тягніть кути, клацніть стіну, щоб змінити її розміри. «Малювати внутрішню стіну» — затисніть і ведіть мишею.\n\n" +
-                "Режим бога: тягніть мишею, коліщатко — наближення. Ходьба: W A S D, Shift — біг.\n\n" +
-                "Скасувати: кнопка «Назад» угорі або Ctrl+Z, повернути — Ctrl+Y.",
-                21f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 560f);
-        }
+        int _editUtility;
 
-        void BuildSoon(string title)
+        void BuildEditTech()
         {
-            Title(title);
-            Text(_leftBody, "Цей розділ з'явиться на наступному етапі.", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            Title("Інфраструктура");
+            Text(_leftBody, "Оберіть мережу, яку будете прокладати у квартирі.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            for (int i = 0; i < UtilityNames.Length; i++)
+            {
+                int index = i;
+                bool on = _editUtility == i;
+                Btn(_leftBody, UtilityNames[i], 58f, on ? AccentDim : PanelHi, on ? Accent : TextC, () =>
+                {
+                    _editUtility = index;
+                    ShowToast("Прокладання мережі «" + UtilityNames[index] + "» буде наступним етапом.");
+                    BuildLeft();
+                }, 21f);
+            }
         }
 
         // ---------------------------------------------------------------- the right panel and the bottom bar
@@ -906,6 +979,13 @@ namespace VRoom
                     segs.Add(new[] { new Vector2(76f, 76f), new Vector2(76f, 20f) });
                     segs.Add(new[] { new Vector2(76f, 20f), new Vector2(58f, 20f) });
                     segs.Add(new[] { new Vector2(38f, 20f), new Vector2(20f, 20f) });
+                    break;
+                case "user":
+                    rings.Add(new Vector3(48f, 62f, 15f));
+                    var sh = new List<Vector2>();
+                    for (int i = 0; i <= 12; i++) { float a = Mathf.Deg2Rad * (180f * i / 12f); sh.Add(new Vector2(48f + Mathf.Cos(a) * 30f, 14f + Mathf.Sin(a) * 28f)); }
+                    for (int i = 0; i < 12; i++) segs.Add(new[] { sh[i], sh[i + 1] });
+                    segs.Add(new[] { sh[0], sh[12] });
                     break;
                 case "material":
                     rings.Add(new Vector3(48f, 48f, 32f));

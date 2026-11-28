@@ -22,7 +22,7 @@ namespace VRoom
         float _walkYaw, _walkPitch;
         GameObject _walker;
         CharacterController _controller;
-        GameObject _floor;
+        GameObject _floor, _ceiling;
         bool _keyForward, _keyBack, _keyLeft, _keyRight, _keyRun, _looking;
 
         // ---------------------------------------------------------------- switching
@@ -41,7 +41,10 @@ namespace VRoom
             }
 
             cam.fieldOfView = 60f;
+            cam.nearClipPlane = 0.3f;
             _camMode = mode;
+            if (_ceiling != null) _ceiling.SetActive(mode == CamMode.Walk);
+            if (_glass != null) _glass.SetActive(mode == CamMode.Walk);
             _looking = false;
             _keyForward = _keyBack = _keyLeft = _keyRight = _keyRun = false;
             _error = false;
@@ -54,7 +57,7 @@ namespace VRoom
                     break;
                 case CamMode.God:
                     FitGod(Points());
-                    _message = "Режим бога: тягни мишкою, щоб обертати, коліщатко — наближення.";
+                    _message = "Огляд: тягни мишкою, щоб обертати, коліщатко — наближення.";
                     break;
                 case CamMode.Walk:
                     if (!StartWalking()) _camMode = CamMode.Overview;
@@ -135,7 +138,7 @@ namespace VRoom
             _walker.transform.position = new Vector3(best.Value.x, 0f, best.Value.y);
             _controller = _walker.GetComponent<CharacterController>();
             _controller.height = 1.8f;
-            _controller.radius = 0.25f;
+            _controller.radius = 0.2f;
             _controller.center = new Vector3(0f, 0.9f, 0f);
 
             _walkYaw = 0f;
@@ -143,6 +146,7 @@ namespace VRoom
             var cam = Camera.main;
             cam.orthographic = false;
             cam.fieldOfView = 70f;
+            cam.nearClipPlane = 0.05f;
             ApplyWalk();
             _message = "Ходьба: W A S D, Shift — біг. Затисни ліву кнопку миші й рухай, щоб дивитися навколо.";
             return true;
@@ -261,10 +265,96 @@ namespace VRoom
                 move = move.normalized * (_keyRun ? RunSpeed : WalkSpeed);
                 _controller.Move(move * Time.deltaTime);
                 var p = _walker.transform.position;
-                _walker.transform.position = new Vector3(p.x, 0f, p.z);   // the floor is flat
+                var flat = ResolveWalls(new Vector2(p.x, p.z));
+                _walker.transform.position = new Vector3(flat.x, 0f, flat.y);   // the floor is flat
             }
 
             ApplyWalk();
+        }
+
+        // Walls and floors are drawn from both sides, so no face is ever missing whichever way a corner or a wall end happens to be wound.
+        static void TwoSided(Material m)
+        {
+            if (m != null && m.HasProperty("_Cull")) m.SetFloat("_Cull", 0f);
+        }
+
+        // Low walls (balcony parapets) get glass above them up to the ceiling, so there is no gap to the outside while walking.
+        GameObject _glass;
+
+        void BuildGlass(List<Vector2> pts, float top)
+        {
+            if (_glass != null) Destroy(_glass);
+            _glass = null;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+
+            void Strip(Vector2 a, Vector2 b, float from)
+            {
+                if (from >= top - 0.01f) return;
+                int i = verts.Count;
+                verts.Add(new Vector3(a.x, from, a.y)); verts.Add(new Vector3(b.x, from, b.y));
+                verts.Add(new Vector3(b.x, top, b.y)); verts.Add(new Vector3(a.x, top, a.y));
+                tris.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
+            }
+
+            for (int i = 0; i < _walls.Count && i + 1 < pts.Count; i++) Strip(pts[i], pts[i + 1], _walls[i].height);
+            foreach (var w in _inner) Strip(new Vector2(w.x1, w.z1), new Vector2(w.x2, w.z2), w.height);
+            if (verts.Count == 0) return;
+
+            var mesh = new Mesh { name = "Glass" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+
+            _glass = new GameObject("Glass", typeof(MeshFilter), typeof(MeshRenderer));
+            _glass.transform.SetParent(transform, false);
+            _glass.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var m = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+            m.color = new Color(0.65f, 0.80f, 0.95f, 0.22f);
+            if (m.HasProperty("_Surface"))
+            {
+                m.SetFloat("_Surface", 1f);
+                m.SetFloat("_Blend", 0f);
+                m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0f);
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.SetOverrideTag("RenderType", "Transparent");
+                m.renderQueue = 3000;
+            }
+
+            TwoSided(m);
+            _glass.GetComponent<MeshRenderer>().sharedMaterial = m;
+            _glass.SetActive(_camMode == CamMode.Walk);
+        }
+
+        // Pushes the walker out of every wall (exterior and interior), by plan geometry, so no wall can be walked through
+        // whatever the physics colliders do.
+        Vector2 ResolveWalls(Vector2 pos)
+        {
+            const float body = 0.2f, exteriorHalf = 0.12f;   // slim enough to fit through the doorways (the narrowest is about 0.85 m)
+            var contour = Points();
+            for (int pass = 0; pass < 4; pass++)
+            {
+                for (int i = 0; i + 1 < contour.Count; i++) pos = PushOut(pos, contour[i], contour[i + 1], body + exteriorHalf);
+                foreach (var w in _inner) pos = PushOut(pos, new Vector2(w.x1, w.z1), new Vector2(w.x2, w.z2), body + w.thickness * 0.5f);
+            }
+
+            return pos;
+        }
+
+        static Vector2 PushOut(Vector2 p, Vector2 a, Vector2 b, float radius)
+        {
+            var ab = b - a;
+            float len2 = ab.sqrMagnitude;
+            float t = len2 < 1e-6f ? 0f : Mathf.Clamp01(Vector2.Dot(p - a, ab) / len2);
+            var q = a + ab * t;
+            var d = p - q;
+            float dist = d.magnitude;
+            if (dist >= radius) return p;
+            var n = dist > 1e-4f ? d / dist : new Vector2(-ab.y, ab.x).normalized;
+            return q + n * radius;
         }
 
         // ---------------------------------------------------------------- floor and wall collider
@@ -272,6 +362,10 @@ namespace VRoom
         // A light floor inside a closed contour (ear clipping of the corner polygon) and a collider on the walls.
         void UpdateFloorAndCollider(List<Vector2> pts, Mesh wallMesh)
         {
+            if (_glass != null) Destroy(_glass);
+            _glass = null;
+            if (_ceiling != null) Destroy(_ceiling);
+            _ceiling = null;
             if (_floor != null) Destroy(_floor);
             _floor = null;
 
@@ -313,6 +407,28 @@ namespace VRoom
             material.color = new Color(0.90f, 0.76f, 0.57f);
             material.SetFloat("_Smoothness", 0.3f);
             _floor.GetComponent<MeshRenderer>().sharedMaterial = material;
+            TwoSided(material);
+
+            // a ceiling, shown only while walking inside
+            float top = 0f;
+            foreach (var w in _walls) top = Mathf.Max(top, w.height);
+            var ceilingVertices = new List<Vector3>();
+            foreach (var p in poly) ceilingVertices.Add(new Vector3(p.x, top, p.y));
+            var ceilingMesh = new Mesh { name = "Ceiling" };
+            ceilingMesh.SetVertices(ceilingVertices);
+            ceilingMesh.SetTriangles(triangles, 0);   // the floor order reversed: faces down
+            ceilingMesh.RecalculateNormals();
+            ceilingMesh.RecalculateBounds();
+            _ceiling = new GameObject("Ceiling", typeof(MeshFilter), typeof(MeshRenderer));
+            _ceiling.transform.SetParent(transform, false);
+            _ceiling.GetComponent<MeshFilter>().sharedMesh = ceilingMesh;
+            var ceilingMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+            ceilingMaterial.color = new Color(0.97f, 0.96f, 0.93f);
+            ceilingMaterial.SetFloat("_Smoothness", 0.1f);
+            _ceiling.GetComponent<MeshRenderer>().sharedMaterial = ceilingMaterial;
+            TwoSided(ceilingMaterial);
+            _ceiling.SetActive(_camMode == CamMode.Walk);
+            BuildGlass(pts, top);
         }
 
         // ---------------------------------------------------------------- the buttons at the side

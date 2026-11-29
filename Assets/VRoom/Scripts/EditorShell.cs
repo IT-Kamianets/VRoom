@@ -313,6 +313,7 @@ namespace VRoom
             var colors = button.colors;
             colors.normalColor = fill;
             colors.highlightedColor = Color.Lerp(fill, Color.white, 0.12f);
+            colors.selectedColor = fill;   // after a click Unity paints the button "selected" (near white) unless told otherwise
             colors.pressedColor = Color.Lerp(fill, Color.black, 0.25f);
             colors.disabledColor = Color.Lerp(fill, Bg, 0.55f);
             colors.fadeDuration = 0.06f;
@@ -628,6 +629,7 @@ namespace VRoom
         void AskQuit()
         {
             if (_quitDialog != null) return;
+            _b.HideGuiOverlay = true;
             var dim = MakeRect("Quit Dialog", Root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             _quitDialog = dim.gameObject;
             Fill(dim, new Color(0.02f, 0.02f, 0.06f, 0.72f), false);
@@ -645,7 +647,7 @@ namespace VRoom
                 Application.Quit();
 #endif
             }, 24f);
-            Btn(body, "Залишитись", 56f, PanelHi, TextC, () => { Destroy(_quitDialog); _quitDialog = null; }, 22f);
+            Btn(body, "Залишитись", 56f, PanelHi, TextC, () => { Destroy(_quitDialog); _quitDialog = null; _b.HideGuiOverlay = false; }, 22f);
         }
 
         void BuildToast()
@@ -752,6 +754,7 @@ namespace VRoom
             var colors = b.colors;
             colors.normalColor = fill;
             colors.highlightedColor = Color.Lerp(fill, Color.white, 0.12f);
+            colors.selectedColor = fill;   // after a click Unity paints the button "selected" (near white) unless told otherwise
             colors.pressedColor = Color.Lerp(fill, Color.black, 0.25f);
             colors.disabledColor = Color.Lerp(fill, Bg, 0.55f);
             b.colors = colors;
@@ -779,7 +782,11 @@ namespace VRoom
 
         void Title(string text)
         {
-            Text(_leftBody, text, 36f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
+            var title = Text(_leftBody, text, 34f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
+            title.enableAutoSizing = true;   // long titles shrink instead of wrapping over the text below
+            title.fontSizeMin = 20f;
+            title.fontSizeMax = 34f;
+            title.textWrappingMode = TextWrappingModes.NoWrap;
         }
 
         void BuildRoom()
@@ -883,16 +890,21 @@ namespace VRoom
 
         void BuildViewTech()
         {
-            Title("Технічна інфраструктура");
-            Text(_leftBody, "Увімкніть шари мереж, які хочете бачити. Стіни стають світлішими й приглушеними.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 84f);
+            Title("Інфраструктура");
+            Text(_leftBody, "Увімкніть мережі, які хочете бачити. Стіни стають прозорими, щоб було видно лінії.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 84f);
             for (int i = 0; i < UtilityNames.Length; i++)
             {
                 int index = i;
                 bool on = _b.UtilityOn(i);
-                Btn(_leftBody, (on ? "+  " : "") + UtilityNames[i], 58f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.ToggleUtility(index), 21f);
+                var chip = Btn(_leftBody, UtilityNames[i], 58f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.ToggleUtility(index), 21f);
+                var dot = MakeRect("Color", chip.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(16f, -9f), new Vector2(34f, 9f));
+                Fill(dot, on ? ApartmentWallBuilder.UtilityColors[i] : Color.Lerp(ApartmentWallBuilder.UtilityColors[i], Bg, 0.65f), true, false);
+                var chipLabel = chip.GetComponentInChildren<TMP_Text>();   // the text starts after the colour dot
+                chipLabel.alignment = TextAlignmentOptions.Left;
+                chipLabel.rectTransform.offsetMin = new Vector2(48f, chipLabel.rectTransform.offsetMin.y);
             }
 
-            Text(_leftBody, "Самі мережі з'являться, коли ми їх додамо в редагуванні.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            Text(_leftBody, "Схема мереж орієнтовна, за планом квартири 3А: щити, стояки, лінії й точки підключення.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 80f);
         }
 
         int _editUtility;

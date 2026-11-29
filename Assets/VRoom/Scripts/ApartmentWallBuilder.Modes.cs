@@ -338,7 +338,7 @@ namespace VRoom
             for (int pass = 0; pass < 4; pass++)
             {
                 for (int i = 0; i + 1 < contour.Count; i++) pos = PushOut(pos, contour[i], contour[i + 1], body + exteriorHalf);
-                foreach (var w in _inner) pos = PushOut(pos, new Vector2(w.x1, w.z1), new Vector2(w.x2, w.z2), body + w.thickness * 0.5f);
+                foreach (var w in _inner) { InnerEnds(w, out var ia, out var ib); pos = PushOut(pos, ia, ib, body + w.thickness * 0.5f); }
             }
 
             return pos;

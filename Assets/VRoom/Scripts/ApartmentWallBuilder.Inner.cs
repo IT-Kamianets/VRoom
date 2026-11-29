@@ -85,6 +85,39 @@ namespace VRoom
 
         // ---------------------------------------------------------------- the mesh
 
+        // The two ends of an interior wall as they are built: an end that stops short of an exterior wall is extended
+        // straight along the wall (up to 1.3 m) until it meets that wall, so no gap is left between them.
+        void InnerEnds(Inner w, out Vector2 a, out Vector2 b)
+        {
+            a = new Vector2(w.x1, w.z1);
+            b = new Vector2(w.x2, w.z2);
+            var dir = (b - a).normalized;
+            if (dir.sqrMagnitude < 1e-6f || !_closed || _walls.Count < 3) return;
+            var pts = Points();
+            var newA = ExtendToOuterWall(a, -dir, pts);
+            var newB = ExtendToOuterWall(b, dir, pts);
+            a = newA;
+            b = newB;
+        }
+
+        static Vector2 ExtendToOuterWall(Vector2 end, Vector2 dir, List<Vector2> pts)
+        {
+            float best = 1.3f;
+            for (int i = 0; i + 1 < pts.Count; i++)
+            {
+                var c = pts[i];
+                var e = pts[i + 1] - c;
+                float denom = dir.x * e.y - dir.y * e.x;
+                if (Mathf.Abs(denom) < 1e-5f) continue;   // parallel
+                var d = c - end;
+                float t = (d.x * e.y - d.y * e.x) / denom;       // along the wall
+                float u = (d.x * dir.y - d.y * dir.x) / denom;   // along the exterior segment
+                if (t >= 0f && t < best && u >= 0f && u <= 1f) best = t;
+            }
+
+            return best < 1.3f ? end + dir * best : end;
+        }
+
         void BuildInner()
         {
             if (_innerObject != null) Destroy(_innerObject);
@@ -103,8 +136,7 @@ namespace VRoom
 
             foreach (var w in _inner)
             {
-                var a = new Vector2(w.x1, w.z1);
-                var b = new Vector2(w.x2, w.z2);
+                InnerEnds(w, out var a, out var b);
                 var dir = (b - a).normalized;
                 if (dir.sqrMagnitude < 1e-6f) continue;
                 float half = w.thickness * 0.5f;

@@ -193,6 +193,7 @@ namespace VRoom
         void OnGUI()
         {
             InitStyles();
+            if (HideGuiOverlay) return;   // a dialog of the editor screen is open: nothing may be drawn over it
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels
             ModesGUI();               // mouse and keys of god mode and walking
             HistoryKeys();            // Ctrl+Z and Ctrl+Y
@@ -382,6 +383,7 @@ namespace VRoom
             _wall.GetComponent<MeshRenderer>().sharedMaterial = mat;
             TwoSided(mat);
             UpdateFloorAndCollider(pts, wallMesh);
+            DestroyNetworks();
             ApplyLayerView();
             if (Dragging) return;   // the camera stays still while dragging
             if (_plan2D) FramePlan(pts);
@@ -540,15 +542,26 @@ namespace VRoom
             }
             Vector3 V(Vector2 p, float y) => new Vector3(p.x, y, p.y);
 
+            // Every wall is its own box along its centre line, each end pushed out by half the thickness, so neighbouring
+            // walls overlap at the corners. (Mitred corners twisted into holes and spikes at the short jogs of the balconies.)
             for (int i = 0; i < n; i++)
             {
                 float h = walls[i].height;
-                Vector2 ls = left[i], le = left[i + 1], rs = right[i], re = right[i + 1];
-                Quad(V(ls, h), V(le, h), V(re, h), V(rs, h));
-                Quad(V(ls, 0), V(le, 0), V(le, h), V(ls, h));
-                Quad(V(re, 0), V(rs, 0), V(rs, h), V(re, h));
-                if (!closed && i == 0) Quad(V(rs, 0), V(ls, 0), V(ls, h), V(rs, h));
-                if (!closed && i == n - 1) Quad(V(le, 0), V(re, 0), V(re, h), V(le, h));
+                var a = pts[i];
+                var b = pts[i + 1];
+                var dir = (b - a).normalized;
+                if (dir.sqrMagnitude < 1e-6f) continue;
+                a -= dir * half;
+                b += dir * half;
+                var side = Normal(dir) * half;
+                Vector2[] c = { a + side, b + side, b - side, a - side };
+                Quad(V(c[0], h), V(c[1], h), V(c[2], h), V(c[3], h));
+                for (int k = 0; k < 4; k++)
+                {
+                    var p = c[k];
+                    var q = c[(k + 1) % 4];
+                    Quad(V(p, 0), V(q, 0), V(q, h), V(p, h));
+                }
             }
 
             var mesh = new Mesh { name = "ExteriorWalls" };

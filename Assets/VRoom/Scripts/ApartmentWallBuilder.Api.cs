@@ -12,6 +12,9 @@ namespace VRoom
         /// <summary>When true, the old IMGUI window and side bar are not drawn: <see cref="EditorShell"/> is the interface.</summary>
         public bool UseShell { get; set; }
 
+        /// <summary>While a dialog is open the plan numbers and handles (drawn on top of everything) are hidden.</summary>
+        public bool HideGuiOverlay { get; set; }
+
         /// <summary>The shell tells whether the pointer is over one of its panels, so clicks do not reach the scene behind them.</summary>
         public System.Func<bool> PointerOverUi;
 
@@ -117,13 +120,13 @@ namespace VRoom
 
         // ---------------------------------------------------------------- layer views (viewing pages)
 
-        readonly bool[] _utilities = new bool[5];   // electrical, plumbing, HVAC, gas, low voltage
+        readonly bool[] _utilities = { true, true, true, true, true };   // electrical, plumbing, HVAC, gas, low voltage
 
         /// <summary>0 = simple, 1 = technical infrastructure, 2 = empty.</summary>
         public int LayerView { get; private set; }
 
         public bool UtilityOn(int i) => _utilities[i];
-        public void ToggleUtility(int i) { _utilities[i] = !_utilities[i]; Version++; }
+        public void ToggleUtility(int i) { _utilities[i] = !_utilities[i]; ApplyNetworks(); Version++; }
 
         public void SetLayerView(int view)
         {
@@ -142,13 +145,44 @@ namespace VRoom
             {
                 _innerObject.SetActive(!empty);
                 var r = _innerObject.GetComponent<MeshRenderer>();
-                if (r != null && r.sharedMaterial != null) r.sharedMaterial.color = technical ? new Color(0.50f, 0.55f, 0.78f) : new Color(0.93f, 0.89f, 0.82f);
+                if (r != null) SetSurface(r.sharedMaterial, technical, technical ? new Color(0.50f, 0.55f, 0.85f, 0.28f) : new Color(0.93f, 0.89f, 0.82f, 1f));
             }
 
             if (_wall != null)
             {
                 var r = _wall.GetComponent<MeshRenderer>();
-                if (r != null && r.sharedMaterial != null) r.sharedMaterial.color = technical ? new Color(0.58f, 0.62f, 0.84f) : wallColor;
+                if (r != null) SetSurface(r.sharedMaterial, technical, technical ? new Color(0.58f, 0.62f, 0.90f, 0.30f) : wallColor);
+            }
+
+            ApplyNetworks();
+        }
+
+        // Walls turn see-through in the technical view, so the networks inside the rooms can be seen through them.
+        static void SetSurface(Material m, bool transparent, Color color)
+        {
+            if (m == null) return;
+            m.color = color;
+            if (!m.HasProperty("_Surface")) return;
+            if (transparent)
+            {
+                m.SetFloat("_Surface", 1f);
+                m.SetFloat("_Blend", 0f);
+                m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0f);
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.SetOverrideTag("RenderType", "Transparent");
+                m.renderQueue = 3000;
+            }
+            else
+            {
+                m.SetFloat("_Surface", 0f);
+                m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+                m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+                m.SetFloat("_ZWrite", 1f);
+                m.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.SetOverrideTag("RenderType", "Opaque");
+                m.renderQueue = -1;
             }
         }
     }

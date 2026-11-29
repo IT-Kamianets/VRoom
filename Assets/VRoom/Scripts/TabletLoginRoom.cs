@@ -619,6 +619,7 @@ namespace VRoom
             var colors = button.colors;
             colors.normalColor = fill;
             colors.highlightedColor = Color.Lerp(fill, Color.white, 0.12f);
+            colors.selectedColor = fill;
             colors.pressedColor = Color.Lerp(fill, Color.black, 0.25f);
             colors.disabledColor = Color.Lerp(fill, Bg, 0.5f);
             colors.fadeDuration = 0.08f;

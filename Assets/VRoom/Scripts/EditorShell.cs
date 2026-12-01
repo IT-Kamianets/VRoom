@@ -638,7 +638,7 @@ namespace VRoom
             var body = Stack(card, "Body", 16f, new RectOffset(36, 36, 32, 32));
             Stretch(body);
             Text(body, "Вийти з VRoom?", 36f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 54f);
-            Text(body, "Ви впевнені, що хочете закрити гру? Усе збережене залишиться.", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            Text(body, "Ви впевнені, що хочете закрити програму? Усе збережене залишиться.", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
             Btn(body, "Так, вийти", 62f, Accent, Color.white, () =>
             {
 #if UNITY_EDITOR

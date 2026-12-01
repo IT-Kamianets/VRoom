@@ -92,6 +92,18 @@ namespace VRoom
                 return;
             }
 
+            if (_autoUpdate && !_updating && _modal != null)
+            {
+                _updateCountdown -= Time.unscaledDeltaTime;
+                _modalStatus.color = Muted;
+                _modalStatus.text = "Автоматичне оновлення через " + Mathf.CeilToInt(Mathf.Max(0f, _updateCountdown)) + " с…";
+                if (_updateCountdown <= 0f)
+                {
+                    _autoUpdate = false;
+                    StartUpdate();
+                }
+            }
+
             if (_update != null && !_updateAsked && _modal == null && _page != Page.Loading)
             {
                 _updateAsked = true;
@@ -225,12 +237,14 @@ namespace VRoom
             var builder = new GameObject("ApartmentWallBuilder").AddComponent<ApartmentWallBuilder>();
             builder.UseShell = true;   // the editor screen replaces the old window
             builder.gameObject.AddComponent<EditorShell>().Init(builder, font);
+            UpdateWatcher.Begin(font, () => builder.SaveNow());   // keeps checking for a newer build while the editor is open
         }
 
         // ---------------------------------------------------------------- updates
 
         private AppUpdater.Info _update;
-        private bool _updateAsked, _updating;
+        private bool _updateAsked, _updating, _autoUpdate;
+        private float _updateCountdown;
 
         private async void CheckForUpdate()
         {
@@ -245,12 +259,14 @@ namespace VRoom
         private void ShowUpdateModal()
         {
             var card = OpenModal("Доступне оновлення", 400f);
-            Label(card, "Вийшла нова версія VRoom " + _update.Version + " (у вас " + Application.version + "). Оновити зараз? Гра закриється й відкриється знову вже оновленою.", 26f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 48f, 120f, 664f, 130f);
-            var later = MakeButton(card, "Later", 48f, 270f, 320f, 76f, PanelHi, 38f, () => { if (!_updating) CloseModal(); });
+            Label(card, "Вийшла нова версія VRoom " + _update.Version + " (у вас " + AppUpdater.CurrentVersion + "). Оновлення почнеться автоматично: програма закриється й відкриється знову вже оновленою.", 26f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 48f, 120f, 664f, 130f);
+            var later = MakeButton(card, "Later", 48f, 270f, 320f, 76f, PanelHi, 38f, () => { if (!_updating) { _autoUpdate = false; CloseModal(); } });
             Label(later.transform, "Пізніше", 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
             var now = MakeButton(card, "Now", 392f, 270f, 320f, 76f, Accent, 38f, StartUpdate);
             Label(now.transform, "Оновити зараз", 28f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
             _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -360f);
+            _autoUpdate = true;
+            _updateCountdown = 8f;
         }
 
         private async void StartUpdate()
@@ -444,7 +460,7 @@ namespace VRoom
 
         // ---------------------------------------------------------------- dialogs
 
-        private RectTransform OpenModal(string title, float height)
+        private RectTransform OpenModal(string title, float height, bool quitButton = true)
         {
             CloseModal();
             _modal = NewRect("Dialog", _root).gameObject;
@@ -460,6 +476,18 @@ namespace VRoom
             Rounded(card, Panel, 36f);
             Label(card, title, 44f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 48f, 36f, 664f, 70f);
             _modalStatus = Label(card, "", 24f, Bad, FontStyles.Bold, TextAlignmentOptions.TopLeft, 48f, height - 110f, 664f, 60f);
+            if (quitButton)
+            {
+                // the program can be closed even while a dialog is open
+                var cross = MakeButton(card, "Quit", 696f, 30f, 48f, 48f, PanelHi, 24f, AskQuit);
+                var crossIcon = NewRect("Icon", cross.transform);
+                Place(crossIcon, 12f, 12f, 24f, 24f);
+                var crossImage = crossIcon.gameObject.AddComponent<Image>();
+                crossImage.sprite = Icon("close");
+                crossImage.color = TextC;
+                crossImage.raycastTarget = false;
+            }
+
             return card;
         }
 
@@ -477,8 +505,8 @@ namespace VRoom
         // "Are you sure?" before closing the game.
         private void AskQuit()
         {
-            var card = OpenModal("Вийти з VRoom?", 330f);
-            Label(card, "Ви впевнені, що хочете закрити гру? Усе збережене залишиться.", 26f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 48f, 120f, 664f, 80f);
+            var card = OpenModal("Вийти з VRoom?", 330f, false);
+            Label(card, "Ви впевнені, що хочете закрити програму? Усе збережене залишиться.", 26f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 48f, 120f, 664f, 80f);
             var stay = MakeButton(card, "Stay", 48f, 220f, 320f, 76f, PanelHi, 38f, CloseModal);
             Label(stay.transform, "Залишитись", 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
             var quit = MakeButton(card, "Quit", 392f, 220f, 320f, 76f, Accent, 38f, QuitGame);

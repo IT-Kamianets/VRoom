@@ -25,6 +25,13 @@ namespace VRoom.EditorTools
             Directory.CreateDirectory(folder);
 
             var version = Environment.GetEnvironmentVariable("VROOM_VERSION");
+            var args = Environment.GetCommandLineArgs();
+            for (var i = 0; i + 1 < args.Length; i++)
+            {
+                if (args[i] == "-buildVersion") version = args[i + 1];   // passed by the GameCI container
+            }
+
+            if (string.IsNullOrWhiteSpace(version)) version = Environment.GetEnvironmentVariable("BUILD_VERSION");
             if (!string.IsNullOrWhiteSpace(version))
             {
                 PlayerSettings.bundleVersion = version.Trim();

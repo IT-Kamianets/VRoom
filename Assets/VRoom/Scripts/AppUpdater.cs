@@ -17,6 +17,17 @@ namespace VRoom
         [Serializable] class Asset { public string name; public string browser_download_url; }
         [Serializable] class Release { public string tag_name; public Asset[] assets; }
 
+        /// <summary>The installed build number: written into the build by the pipeline (the editor and local builds fall back to the player version).</summary>
+        public static string CurrentVersion
+        {
+            get
+            {
+                var file = Resources.Load<TextAsset>("vroom-version");
+                var text = file != null ? file.text.Trim() : "";
+                return string.IsNullOrEmpty(text) ? Application.version : text;
+            }
+        }
+
         public class Info
         {
             public string Version;
@@ -40,7 +51,7 @@ namespace VRoom
                     var release = JsonUtility.FromJson<Release>(request.downloadHandler.text);
                     if (release == null || string.IsNullOrEmpty(release.tag_name) || release.assets == null) return null;
                     var latest = release.tag_name.TrimStart('v', 'V');
-                    if (!IsNewer(latest, Application.version)) return null;
+                    if (!IsNewer(latest, CurrentVersion)) return null;
                     foreach (var asset in release.assets)
                     {
                         if (asset.name == InstallerName) return new Info { Version = latest, Url = asset.browser_download_url };

@@ -66,12 +66,13 @@ namespace VRoom
         {
             _networksRoot = new GameObject("Networks");
             _networksRoot.transform.SetParent(transform, false);
-            var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            // the shader of the walls: it is always inside the installed game (an Unlit shader found by name is left out of builds)
+            var shader = _wall != null && _wall.GetComponent<MeshRenderer>().sharedMaterial != null ? _wall.GetComponent<MeshRenderer>().sharedMaterial.shader : Shader.Find("Universal Render Pipeline/Lit");
             for (int i = 0; i < _networkGroups.Length; i++)
             {
                 _networkGroups[i] = new GameObject("Network " + i);
                 _networkGroups[i].transform.SetParent(_networksRoot.transform, false);
-                _networkMaterials[i] = new Material(shader) { color = UtilityColors[i] };
+                _networkMaterials[i] = GlowMaterial(shader, UtilityColors[i]);
             }
 
             Vector3 P(float x, float h, float z) => new Vector3(x, h, z);
@@ -152,12 +153,25 @@ namespace VRoom
             _hotRenderers.Clear();
         }
 
+        // A flat bright material that does not depend on the lights.
+        static Material GlowMaterial(Shader shader, Color color)
+        {
+            var m = new Material(shader) { color = color };
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 0f);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0f);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+            m.EnableKeyword("_EMISSION");
+            m.SetColor("_EmissionColor", color * 0.9f);
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            return m;
+        }
+
         readonly List<Renderer> _hotRenderers = new List<Renderer>();
         Material _hotMaterial;
 
         Material HotMaterial(Color color)
         {
-            if (_hotMaterial == null) _hotMaterial = new Material(_networkMaterials[0].shader) { color = color };
+            if (_hotMaterial == null) _hotMaterial = GlowMaterial(_networkMaterials[0].shader, color);
             return _hotMaterial;
         }
 

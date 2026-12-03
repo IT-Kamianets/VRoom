@@ -236,7 +236,15 @@ namespace VRoom
             EmptyWorld.UseDefaultLighting();
             var builder = new GameObject("ApartmentWallBuilder").AddComponent<ApartmentWallBuilder>();
             builder.UseShell = true;   // the editor screen replaces the old window
-            builder.gameObject.AddComponent<EditorShell>().Init(builder, font);
+            var shell = builder.gameObject.AddComponent<EditorShell>();
+            shell.Init(builder, font);
+            shell.OnSignOut = () => { bootstrap?.SignOut(); ReturnToLogin(); };
+            shell.OnDeleteAccount = async () =>
+            {
+                var error = bootstrap != null ? await bootstrap.DeleteAccountAsync() : "Немає з'єднання з Firebase.";
+                if (error == null) ReturnToLogin();
+                return error;
+            };
             UpdateWatcher.Begin(font, () => builder.SaveNow());   // keeps checking for a newer build while the editor is open
         }
 
@@ -286,6 +294,31 @@ namespace VRoom
             }
 
             _updating = false;
+        }
+
+        // After signing out or deleting the account: the editor is removed and the sign-in screen comes back.
+        private void ReturnToLogin()
+        {
+            var builder = FindFirstObjectByType<ApartmentWallBuilder>();
+            if (builder != null)
+            {
+                Destroy(builder.gameObject);   // the editor screen and the apartment go with it
+            }
+
+            if (viewCamera != null)
+            {
+                viewCamera.rect = new Rect(0f, 0f, 1f, 1f);
+                viewCamera.orthographic = false;
+                viewCamera.cullingMask = 0;
+                viewCamera.clearFlags = CameraClearFlags.SolidColor;
+                viewCamera.backgroundColor = Bg;
+            }
+
+            _store = null;
+            _entered = false;
+            _canvas.gameObject.SetActive(true);
+            _startTime = Time.time;
+            SetPage(Page.Login);
         }
 
         // ---------------------------------------------------------------- the canvas and the shared parts

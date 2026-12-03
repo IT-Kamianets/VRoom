@@ -427,7 +427,14 @@ namespace VRoom
             exit.GetComponentInChildren<TMP_Text>().fontSize = 44f;
             var avatar = MakeRect("Avatar", right, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
             avatar.sizeDelta = new Vector2(60f, 60f);
-            Fill(avatar, Hex("3B3664"), true, false);
+            Fill(avatar, Hex("3B3664"), true, true);
+            var avatarButton = avatar.gameObject.AddComponent<Button>();
+            avatarButton.targetGraphic = avatar.GetComponent<Image>();
+            var avatarColors = avatarButton.colors;
+            avatarColors.highlightedColor = new Color(1.2f, 1.2f, 1.2f);
+            avatarColors.selectedColor = Color.white;
+            avatarButton.colors = avatarColors;
+            avatarButton.onClick.AddListener(ToggleAccountMenu);
             _avatarLetter = Text(avatar, "", 30f, TextC, FontStyles.Bold, TextAlignmentOptions.Center);
             Stretch(_avatarLetter.rectTransform);
             var person = MakeRect("Person", avatar, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-20f, -20f), new Vector2(20f, 20f));
@@ -442,7 +449,11 @@ namespace VRoom
 
         TMP_Text _avatarLetter;
         Image _avatarPerson;
-        string _userName = "";
+        string _userName = "", _userEmail = "";
+
+        /// <summary>Set by the start screens: sign out, and delete the account (null result = done, else a message).</summary>
+        public Action OnSignOut;
+        public Func<System.Threading.Tasks.Task<string>> OnDeleteAccount;
 
         // First letter of the signed-in name (or email); a little person for a guest.
         void RefreshAvatar()
@@ -473,6 +484,7 @@ namespace VRoom
                     if (req.result != UnityEngine.Networking.UnityWebRequest.Result.Success) return;
                     var users = JsonUtility.FromJson<LookupReply>(req.downloadHandler.text)?.users;
                     if (users == null || users.Length == 0) return;
+                    _userEmail = (users[0].email ?? "").Trim();
                     _userName = !string.IsNullOrWhiteSpace(users[0].displayName) ? users[0].displayName.Trim() : (users[0].email ?? "").Trim();
                     RefreshAvatar();
                 }
@@ -621,6 +633,81 @@ namespace VRoom
             t.rectTransform.anchoredPosition = new Vector2(x, 0f);
             t.rectTransform.sizeDelta = new Vector2(width, 60f);
             return t;
+        }
+
+        // ---------------------------------------------------------------- the account menu (the letter in the top bar)
+
+        GameObject _accountMenu, _confirmDialog;
+
+        void CloseAccountMenu()
+        {
+            if (_accountMenu != null) Destroy(_accountMenu);
+            _accountMenu = null;
+            if (_confirmDialog == null && _quitDialog == null) _b.HideGuiOverlay = false;
+        }
+
+        void ToggleAccountMenu()
+        {
+            if (_accountMenu != null) { CloseAccountMenu(); return; }
+            _b.HideGuiOverlay = true;   // the plan numbers are drawn over everything, so they hide while a menu is open
+            var catcher = MakeRect("Account Menu", Root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _accountMenu = catcher.gameObject;
+            Fill(catcher, new Color(0f, 0f, 0f, 0.01f), false);   // a click anywhere else closes the menu
+            var closer = _accountMenu.AddComponent<Button>();
+            closer.transition = Selectable.Transition.None;
+            closer.onClick.AddListener(CloseAccountMenu);
+
+            var card = MakeRect("Card", catcher, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-440f, -(TopH + 290f)), new Vector2(-24f, -(TopH - 6f)));
+            Fill(card, Panel, true);
+            var body = Stack(card, "Body", 12f, new RectOffset(26, 26, 24, 24));
+            Stretch(body);
+            bool signedIn = !string.IsNullOrEmpty(_userName);
+            Text(body, signedIn ? _userName : "Гість", 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 40f);
+            Text(body, !string.IsNullOrEmpty(_userEmail) ? _userEmail : (signedIn ? "" : "Ви не ввійшли в акаунт"), 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 30f);
+            Spacer(body, 6f);
+            Btn(body, "Вийти з акаунта", 58f, Accent, Color.white, () =>
+            {
+                CloseAccountMenu();
+                Confirm("Вийти з акаунта?", "Вам знадобиться знову ввійти, щоб продовжити роботу.", "Так, вийти", Accent, () => OnSignOut?.Invoke());
+            }, 22f);
+            Btn(body, "Видалити акаунт", 58f, PanelHi, Bad, () =>
+            {
+                CloseAccountMenu();
+                Confirm("Видалити акаунт?", "Акаунт і його дані в хмарі буде видалено назавжди. Це неможливо скасувати.", "Так, видалити", Hex("D64545"), RunDeleteAccount);
+            }, 22f);
+        }
+
+        async void RunDeleteAccount()
+        {
+            if (OnDeleteAccount == null) return;
+            ShowToast("Видаляємо акаунт…");
+            var error = await OnDeleteAccount();
+            if (error != null) ShowToast(error);   // success: the start screens take over
+        }
+
+        // A dialog with a question and two buttons.
+        void Confirm(string title, string text, string yes, Color yesColor, Action onYes)
+        {
+            if (_confirmDialog != null) return;
+            _b.HideGuiOverlay = true;
+            var dim = MakeRect("Confirm Dialog", Root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _confirmDialog = dim.gameObject;
+            Fill(dim, new Color(0.02f, 0.02f, 0.06f, 0.72f), false);
+            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-320f, -170f), new Vector2(320f, 170f));
+            Fill(card, Panel, true);
+            var body = Stack(card, "Body", 16f, new RectOffset(36, 36, 32, 32));
+            Stretch(body);
+            Text(body, title, 36f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 54f);
+            Text(body, text, 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 80f);
+            Btn(body, yes, 62f, yesColor, Color.white, () => { CloseConfirm(); onYes?.Invoke(); }, 24f);
+            Btn(body, "Скасувати", 56f, PanelHi, TextC, CloseConfirm, 22f);
+        }
+
+        void CloseConfirm()
+        {
+            if (_confirmDialog != null) Destroy(_confirmDialog);
+            _confirmDialog = null;
+            if (_accountMenu == null && _quitDialog == null) _b.HideGuiOverlay = false;
         }
 
         GameObject _quitDialog;

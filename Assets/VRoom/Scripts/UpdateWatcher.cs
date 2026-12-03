@@ -29,7 +29,8 @@ namespace VRoom
 
         public static void Begin(TMP_FontAsset font, Action beforeInstall)
         {
-            if (Application.isEditor || _instance != null) return;   // the editor always runs the project itself
+            if (Application.isEditor) return;   // the editor always runs the project itself
+            if (_instance != null) { _instance._beforeInstall = beforeInstall; return; }
             var go = new GameObject("UpdateWatcher");
             DontDestroyOnLoad(go);
             _instance = go.AddComponent<UpdateWatcher>();

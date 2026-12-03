@@ -75,6 +75,63 @@ namespace VRoom
             _status = "Завершіть вхід у браузері…";
         }
 
+        /// <summary>Signs out of the account on this device; the sign-in screen is needed again.</summary>
+        public void SignOut()
+        {
+            if (_firebase == null) return;
+            _firebase.Auth.SignOut();
+            _showLogin = true;
+            _status = "";
+        }
+
+        /// <summary>
+        /// Deletes the signed-in account for good: first its saved data in the database, then the account itself.
+        /// Returns null when done, else a message for the player. Firebase asks for a recent sign-in before it deletes.
+        /// </summary>
+        public async Task<string> DeleteAccountAsync()
+        {
+            if (_firebase == null || !_firebase.Auth.IsSignedIn) return "Ви не ввійшли в акаунт.";
+            try
+            {
+                var uid = _firebase.Auth.Uid;
+                var token = await _firebase.Auth.GetIdTokenAsync();
+                try
+                {
+                    await _firebase.Firestore.DeleteAsync(EngineFirebase.UsersCollection + "/" + uid + "/" + EngineFirebase.ProgressCollection + "/projects");
+                    await _firebase.Firestore.DeleteAsync(EngineFirebase.UsersCollection + "/" + uid);
+                }
+                catch (Exception exception)
+                {
+                    EngineLog.Warning(LogCategory, $"Could not delete the saved data ({exception.Message}).", this);
+                }
+
+                using (var request = new UnityEngine.Networking.UnityWebRequest("https://identitytoolkit.googleapis.com/v1/accounts:delete?key=" + _firebase.Config.ApiKey, "POST"))
+                {
+                    request.uploadHandler = new UnityEngine.Networking.UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes("{\"idToken\":\"" + token + "\"}"));
+                    request.downloadHandler = new UnityEngine.Networking.DownloadHandlerBuffer();
+                    request.SetRequestHeader("Content-Type", "application/json");
+                    var operation = request.SendWebRequest();
+                    while (!operation.isDone) await Task.Yield();
+                    if (request.result != UnityEngine.Networking.UnityWebRequest.Result.Success)
+                    {
+                        var body = request.downloadHandler.text ?? "";
+                        if (body.Contains("CREDENTIAL_TOO_OLD_LOGIN_REQUIRED"))
+                            return "Для видалення потрібен свіжий вхід: вийдіть з акаунта, увійдіть знову й повторіть.";
+                        return "Не вдалося видалити акаунт: " + request.error;
+                    }
+                }
+
+                _firebase.Auth.SignOut();
+                _showLogin = true;
+                _status = "";
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return "Не вдалося видалити акаунт: " + exception.Message;
+            }
+        }
+
         /// <summary>Email sign-in, sign-up and password reset for the sign-in screen (the Email/Password provider must be on).</summary>
         public void SignInWithEmail(string email, string password)
         {

@@ -481,6 +481,11 @@ namespace VRoom
                 _pending = DeleteSelectedOpening;
                 e.Use();
             }
+            else if (e.keyCode == KeyCode.Delete && _selFurniture != null)
+            {
+                _pending = UiDeleteFurniture;
+                e.Use();
+            }
         }
 
         // ---------------------------------------------------------------- editing the selected opening

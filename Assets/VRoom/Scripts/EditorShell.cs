@@ -1042,31 +1042,153 @@ namespace VRoom
             if (_buildButton != null) _buildButton.interactable = _b.Ready && !_b.Closed;
         }
 
+        // ---------------------------------------------------------------- the furniture catalog (models of Assetra)
+
+        List<AssetraCatalog.Item> _catalog;
+        bool _catalogLoading;
+        string _catalogError;
+        string _catalogSearch = "";
+        RectTransform _catalogGrid;
+        TMP_Text _catalogStatus;
+        readonly Dictionary<string, Texture2D> _thumbs = new Dictionary<string, Texture2D>();
+
         void BuildObjects()
         {
             Title("Меблі");
-            Field(_leftBody, "Пошук меблів...", "", 60f, null);
-            var chips = Row(_leftBody, 50f, 8f);
-            foreach (var c in new[] { "Усі", "Дивани", "Ліжка", "Столи" })
+            string angleText = _b.SelectedFurnitureAngle.ToString("0", CultureInfo.InvariantCulture);
+            if (_b.FurnitureSelected)
             {
-                Btn(chips, c, 50f, c == "Усі" ? Accent : PanelHi, c == "Усі" ? Color.white : TextC, null, 19f, FontStyles.Normal);
+                Text(_leftBody, "Вибрано: " + _b.SelectedFurnitureName, 21f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 30f);
+                var turn = Row(_leftBody, 46f);
+                Btn(turn, "↺ −90°", 46f, PanelHi, TextC, () => { _b.UiRotateFurniture(-90f); BuildLeft(); }, 19f);
+                Btn(turn, "↻ +90°", 46f, PanelHi, TextC, () => { _b.UiRotateFurniture(90f); BuildLeft(); }, 19f);
+                var angle = Row(_leftBody, 50f);
+                Field(angle, "Кут, °", angleText, 50f, v => angleText = v);
+                Btn(angle, "Задати кут", 50f, PanelHi, TextC, () => { _b.UiSetFurnitureAngle(angleText); BuildLeft(); }, 18f);
+                Btn(_leftBody, "Видалити меблі", 48f, Panel, Bad, () => { _b.UiDeleteFurniture(); BuildLeft(); }, 21f);
+            }
+            else if (_b.FurnitureCount > 0)
+            {
+                Text(_leftBody, "Клацніть меблі в квартирі: вони підсвітяться, ще клік підніме їх, щоб перемістити. , і . повертають, Delete видаляє.", 17f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 66f);
             }
 
-            var grid = new GameObject("Grid", typeof(RectTransform), typeof(GridLayoutGroup), typeof(LayoutElement));
-            grid.transform.SetParent(_leftBody, false);
-            var g = grid.GetComponent<GridLayoutGroup>();
-            g.cellSize = new Vector2(98f, 118f);
-            g.spacing = new Vector2(10f, 10f);
-            g.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-            g.constraintCount = 3;
-            grid.GetComponent<LayoutElement>().preferredHeight = 3 * 128f;
-            foreach (var n in new[] { "Диван", "Ліжко", "Крісло", "Стіл", "Столик", "Тумба", "Шафа", "Стелаж", "Рослина" })
+            Field(_leftBody, "Пошук меблів...", _catalogSearch, 56f, v => { _catalogSearch = v; FillCatalog(); });
+            _catalogStatus = Text(_leftBody, "", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 50f);
+
+            // a scrolling area with the cards in two columns
+            var scroll = new GameObject("Catalog", typeof(RectTransform), typeof(ScrollRect), typeof(LayoutElement));
+            scroll.transform.SetParent(_leftBody, false);
+            scroll.GetComponent<LayoutElement>().preferredHeight = _b.FurnitureSelected ? 210f : 400f;
+            var viewport = MakeRect("Viewport", scroll.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            viewport.gameObject.AddComponent<RectMask2D>();
+            Fill(viewport, new Color(0f, 0f, 0f, 0.001f), false);
+            _catalogGrid = MakeRect("Content", viewport, new Vector2(0f, 1f), new Vector2(1f, 1f), Vector2.zero, Vector2.zero);
+            _catalogGrid.pivot = new Vector2(0.5f, 1f);
+            var grid = _catalogGrid.gameObject.AddComponent<GridLayoutGroup>();
+            grid.cellSize = new Vector2(136f, 168f);
+            grid.spacing = new Vector2(10f, 10f);
+            grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            grid.constraintCount = 2;
+            _catalogGrid.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            var rect = scroll.GetComponent<ScrollRect>();
+            rect.viewport = viewport;
+            rect.content = _catalogGrid;
+            rect.horizontal = false;
+            rect.scrollSensitivity = 40f;
+            rect.movementType = ScrollRect.MovementType.Clamped;
+
+            Btn(_leftBody, "Оновити каталог", 44f, PanelHi, TextC, () => { _catalog = null; _catalogError = null; LoadCatalog(); FillCatalog(); }, 18f);
+
+            if (_catalog == null && !_catalogLoading) LoadCatalog();
+            FillCatalog();
+        }
+
+        async void LoadCatalog()
+        {
+            _catalogLoading = true;
+            try
             {
-                var card = Btn(grid.transform, n, 118f, PanelHi, TextC, () => ShowToast("Розстановка меблів буде наступним етапом."), 19f, FontStyles.Normal);
-                card.GetComponent<LayoutElement>().preferredHeight = 118f;
+                _catalog = await AssetraCatalog.LoadAsync();
+                _catalogError = null;
+            }
+            catch (Exception exception)
+            {
+                _catalog = null;
+                _catalogError = exception.Message;
+            }
+            finally
+            {
+                _catalogLoading = false;
             }
 
-            Text(_leftBody, "Меблі з каталогу з'являться тут: перетягнете їх у квартиру.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            if (this != null) FillCatalog();
+        }
+
+        void FillCatalog()
+        {
+            if (_catalogGrid == null) return;
+            Clear(_catalogGrid);
+            string status;
+            if (_catalogLoading) status = "Завантажуємо каталог Assetra…";
+            else if (_catalogError != null) status = "Не вдалося завантажити каталог: " + _catalogError;
+            else if (_catalog == null || _catalog.Count == 0) status = "У Assetra поки немає моделей для VRoom: позначте колекцію «також у VRoom» на сайті.";
+            else status = "Моделі Assetra: " + _catalog.Count + ". Клацніть, щоб поставити в квартиру.";
+            if (_catalogStatus != null) _catalogStatus.text = status;
+            if (_catalog == null) return;
+
+            string search = (_catalogSearch ?? "").Trim();
+            foreach (var item in _catalog)
+            {
+                if (search.Length > 0
+                    && item.Title.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) < 0
+                    && item.Category.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
+
+                var captured = item;
+                var card = Btn(_catalogGrid, item.Title, 168f, PanelHi, TextC, () => _b.PlaceModel(captured.Title, captured.PlayUrl), 17f, FontStyles.Normal);
+                var label = card.GetComponentInChildren<TMP_Text>();
+                label.rectTransform.anchorMin = Vector2.zero;
+                label.rectTransform.anchorMax = new Vector2(1f, 0f);
+                label.rectTransform.offsetMin = new Vector2(6f, 6f);
+                label.rectTransform.offsetMax = new Vector2(-6f, 46f);
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 13f;
+                label.fontSizeMax = 18f;
+
+                var thumb = MakeRect("Thumb", card.transform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(8f, 50f), new Vector2(-8f, -8f));
+                var image = thumb.gameObject.AddComponent<RawImage>();
+                image.raycastTarget = false;
+                image.color = new Color(1f, 1f, 1f, 0.08f);
+                LoadThumb(image, item.ImageUrl);
+            }
+        }
+
+        async void LoadThumb(RawImage image, string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            if (!_thumbs.TryGetValue(url, out var texture))
+            {
+                try
+                {
+                    using (var request = UnityEngine.Networking.UnityWebRequestTexture.GetTexture(url))
+                    {
+                        var operation = request.SendWebRequest();
+                        while (!operation.isDone) await System.Threading.Tasks.Task.Yield();
+                        if (request.result != UnityEngine.Networking.UnityWebRequest.Result.Success) return;
+                        texture = UnityEngine.Networking.DownloadHandlerTexture.GetContent(request);
+                        _thumbs[url] = texture;
+                    }
+                }
+                catch (Exception)
+                {
+                    return;   // no picture (for example a format Unity cannot read): the card keeps its title
+                }
+            }
+
+            if (image != null)
+            {
+                image.texture = texture;
+                image.color = Color.white;
+            }
         }
 
         // ---------------------------------------------------------------- viewing pages and the infrastructure page

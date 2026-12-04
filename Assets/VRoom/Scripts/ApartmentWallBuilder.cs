@@ -194,6 +194,7 @@ namespace VRoom
         {
             InitStyles();
             if (HideGuiOverlay) return;   // a dialog of the editor screen is open: nothing may be drawn over it
+            PlacementGUI();           // a piece of furniture carried by the mouse
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels
             ModesGUI();               // mouse and keys of god mode and walking
             HistoryKeys();            // Ctrl+Z and Ctrl+Y

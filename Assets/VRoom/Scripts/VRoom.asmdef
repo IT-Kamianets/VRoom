@@ -5,7 +5,8 @@
         "ITKamianets.Engine.Core",
         "UnityEngine.UI",
         "Unity.TextMeshPro",
-        "ITKamianets.Engine.Firebase"
+        "ITKamianets.Engine.Firebase",
+        "glTFast"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

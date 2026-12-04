@@ -21,7 +21,7 @@ namespace VRoom
 
         [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
-        [System.Serializable] class Project { public string name; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); }
+        [System.Serializable] class Project { public string name; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<Piece> furniture = new List<Piece>(); }
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
@@ -64,6 +64,7 @@ namespace VRoom
                     _projects[_cur].oz = _origin.y;
                     _projects[_cur].h0 = _h0;
                     _projects[_cur].inner = _inner;
+                    if (!FurnitureLoading) _projects[_cur].furniture = CollectFurniture();   // while pieces are still being restored the saved list stays as it is
                 }
                 System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(new SaveData { projects = _projects, current = _cur }));
             }
@@ -118,12 +119,14 @@ namespace VRoom
             _selInner = -1;
             _drawInner = false;
             ClearHistory();
+            ClearFurniture();
             _selected = -1;
             _page = Page.Editor;
             _confirmDelete = -1;
             _error = false;
             _message = _closed ? "Контур замкнено: " + _walls.Count + " стін." : (_walls.Count > 0 ? "Продовжуй зі стіни №" + (_walls.Count + 1) + "." : "");
             Rebuild();
+            RestoreFurniture(_projects[index].furniture);
         }
 
         void CreateProject()
@@ -147,6 +150,7 @@ namespace VRoom
                 _inner = new List<Inner>();
                 _closed = false;
                 ClearHistory();
+                ClearFurniture();
             }
             else if (index < _cur) _cur--;
             _projects.RemoveAt(index);

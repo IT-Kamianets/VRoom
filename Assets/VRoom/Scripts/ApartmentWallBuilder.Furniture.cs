@@ -92,27 +92,54 @@ namespace VRoom
             _message = "Завантажуємо «" + title + "»…";
             Version++;
 
-            GameObject root = null;
             try
             {
-                var import = new GLTFast.GltfImport();
-                if (!await import.Load(url)) throw new Exception("файл моделі не відкрився");
-                if (this == null) { import.Dispose(); return; }
-                _imports.Add(import);
+                var root = await LoadPiece(title, url);
+                if (this == null) return;
+                BeginCarry(root, false);
+                _message = "«" + title + "»: клацніть, щоб поставити. , і . повертають, Esc: закінчити.";
+            }
+            catch (Exception exception)
+            {
+                _error = true;
+                _message = "Не вдалося завантажити «" + title + "»: " + exception.Message;
+            }
+            finally
+            {
+                _loadingModel = false;
+                Version++;
+            }
+        }
 
-                root = new GameObject("Furniture " + title);
+        readonly Dictionary<string, GLTFast.GltfImport> _importCache = new Dictionary<string, GLTFast.GltfImport>();
+
+        // Downloads a model (once per address) and makes a piece of furniture from it, standing at the origin.
+        async System.Threading.Tasks.Task<GameObject> LoadPiece(string title, string url)
+        {
+            if (!_importCache.TryGetValue(url, out var import))
+            {
+                import = new GLTFast.GltfImport();
+                if (!await import.Load(url)) throw new Exception("файл моделі не відкрився");
+                if (this == null) { import.Dispose(); return null; }
+                _imports.Add(import);
+                _importCache[url] = import;
+            }
+
+            var root = new GameObject("Furniture " + title);
+            try
+            {
                 root.transform.SetParent(transform, false);
                 var holder = new GameObject("Model");
                 holder.transform.SetParent(root.transform, false);
                 if (!await import.InstantiateMainSceneAsync(holder.transform)) throw new Exception("модель не вдалося створити");
-                if (this == null) return;
+                if (this == null) return null;
 
                 var renderers = holder.GetComponentsInChildren<Renderer>();
                 if (renderers.Length == 0) throw new Exception("у моделі немає геометрії");
                 var bounds = renderers[0].bounds;
                 foreach (var r in renderers) bounds.Encapsulate(r.bounds);
 
-                // the model stands on the floor with its middle at the point of the mouse
+                // the model stands on the floor with its middle at the origin of the piece
                 holder.transform.localPosition = -root.transform.InverseTransformPoint(new Vector3(bounds.center.x, bounds.min.y, bounds.center.z));
                 bounds = renderers[0].bounds;
                 foreach (var r in renderers) bounds.Encapsulate(r.bounds);
@@ -121,20 +148,96 @@ namespace VRoom
                 var info = new FurnitureInfo { Title = title, Url = url, Local = local };
                 info.Frame = MakeFrame(root.transform, local, out info.FrameMaterial);
                 _info[root] = info;
-                BeginCarry(root, false);
-                root = null;
-                _message = "«" + title + "»: клацніть, щоб поставити. , і . повертають, Esc: закінчити.";
+                return root;
             }
-            catch (Exception exception)
+            catch
             {
                 if (root != null) Destroy(root);
-                _error = true;
-                _message = "Не вдалося завантажити «" + title + "»: " + exception.Message;
+                throw;
+            }
+        }
+
+        // ---------------------------------------------------------------- saving in the project
+
+        [Serializable] class Piece { public string title, url; public float x, z, angle; }
+
+        int _restoreToken;
+        int _restoring;
+
+        /// <summary>True while the saved furniture of the opened project is still being downloaded.</summary>
+        bool FurnitureLoading => _restoring > 0;
+
+        List<Piece> CollectFurniture()
+        {
+            var list = new List<Piece>();
+            foreach (var piece in _furniture)
+            {
+                if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
+                var p = piece.transform.position;
+                list.Add(new Piece { title = info.Title, url = info.Url, x = p.x, z = p.z, angle = piece.transform.eulerAngles.y });
+            }
+
+            list.AddRange(_failedPieces);   // pieces that could not be downloaded now (no connection) stay in the project
+            return list;
+        }
+
+        readonly List<Piece> _failedPieces = new List<Piece>();
+
+        // Removes all furniture of the project that was open (and stops restoring it).
+        void ClearFurniture()
+        {
+            _restoreToken++;
+            _restoring = 0;
+            _loadingModel = false;
+            _failedPieces.Clear();
+            if (_carry != null) { _info.Remove(_carry); Destroy(_carry); }
+            _carry = null;
+            _selFurniture = null;
+            _hoverFurniture = null;
+            foreach (var piece in _furniture) { if (piece != null) Destroy(piece); }
+            _furniture.Clear();
+            _info.Clear();
+            _framed.Clear();
+        }
+
+        // Puts the saved furniture back, one piece after another (the same model is downloaded once).
+        async void RestoreFurniture(List<Piece> saved)
+        {
+            if (saved == null || saved.Count == 0) return;
+            int token = ++_restoreToken;
+            var pieces = new List<Piece>(saved);
+            _restoring = pieces.Count;
+            _loadingModel = true;
+            Version++;
+            int failed = 0;
+            try
+            {
+                foreach (var piece in pieces)
+                {
+                    GameObject root = null;
+                    try { root = await LoadPiece(piece.title, piece.url); }
+                    catch (Exception exception) { failed++; _failedPieces.Add(piece); Debug.LogWarning("Не вдалося відновити «" + piece.title + "»: " + exception.Message); }
+                    if (this == null) return;
+                    if (token != _restoreToken) { if (root != null) { Destroy(root); } return; }
+                    if (root != null)
+                    {
+                        root.transform.SetPositionAndRotation(new Vector3(piece.x, 0f, piece.z), Quaternion.Euler(0f, piece.angle, 0f));
+                        _furniture.Add(root);
+                    }
+
+                    _restoring--;
+                    Version++;
+                }
             }
             finally
             {
-                _loadingModel = false;
-                Version++;
+                if (token == _restoreToken)
+                {
+                    _restoring = 0;
+                    _loadingModel = false;
+                    if (failed > 0) { _error = true; _message = "Не вдалося відновити меблів: " + failed + "."; }
+                    Version++;
+                }
             }
         }
 
@@ -345,6 +448,7 @@ namespace VRoom
             _furniture.Remove(piece);
             _info.Remove(piece);
             Destroy(piece);
+            Save();
             _error = false;
             _message = "«" + name + "» видалено.";
             Version++;
@@ -361,6 +465,7 @@ namespace VRoom
             }
             else
             {
+                Save();
                 _error = false;
                 _message = "Кут: " + Mathf.Repeat(angle, 360f).ToString("0", CultureInfo.InvariantCulture) + "°.";
             }
@@ -476,6 +581,7 @@ namespace VRoom
                 else if (_carryExisting)
                 {
                     _carry = null;
+                    Save();
                     _error = false;
                     _message = "Переміщено.";
                     Version++;
@@ -485,6 +591,7 @@ namespace VRoom
                     // put down; the next copy of the same model is ready on the cursor
                     var placed = _carry;
                     _furniture.Add(placed);
+                    Save();
                     _error = false;
                     _message = "«" + _info[placed].Title + "» поставлено. Клацніть ще раз для іншої копії, Esc: закінчити.";
                     _carry = CopyOf(placed);

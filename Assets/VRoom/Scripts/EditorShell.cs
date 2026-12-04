@@ -136,7 +136,8 @@ namespace VRoom
             if (!_firstPageChosen && Time.frameCount > 4)
             {
                 _firstPageChosen = true;
-                if (!_b.Ready) _b.CreateProjectNamed("Моя квартира");   // the first time there is no project yet
+                if (!string.IsNullOrEmpty(StartProjectName)) _b.CreateProjectNamed(StartProjectName);   // "new project" on the start screen
+                else if (!_b.Ready) _b.CreateProjectNamed("Моя квартира");   // the first time there is no project yet
             }
 
             if (_b.Version != _lastVersion)
@@ -186,6 +187,9 @@ namespace VRoom
             _toast.transform.parent.gameObject.SetActive(Time.unscaledTime < _toastUntil);
             if (_undoButton != null) _undoButton.interactable = _b.CanUndo;
         }
+
+        /// <summary>The name typed in "new project" on the start screen: that project is created when the editor opens.</summary>
+        public string StartProjectName { get; set; }
 
         bool _firstPageChosen;
         float _rightBuiltAt;

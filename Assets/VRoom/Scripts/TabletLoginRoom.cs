@@ -40,6 +40,8 @@ namespace VRoom
         private Canvas _canvas;
         private RectTransform _root;
         private GameObject _loadingPage, _loginPage, _startPage, _modal;
+        private const string GoogleText = "<size=40><color=#4285F4>G</color></size>   Увійти через Google";
+        private string _startProjectName;   // the name typed in "new project"
         private Button _googleButton;
         private TMP_Text _googleLabel, _loginStatus, _modalStatus;
         private TMP_InputField _emailField, _passwordField, _nameField;
@@ -130,7 +132,7 @@ namespace VRoom
             {
                 var busy = bootstrap != null && bootstrap.Busy;
                 _googleButton.interactable = !busy && bootstrap != null;
-                _googleLabel.text = busy ? "Чекаємо браузер…" : "Увійти через Google";
+                _googleLabel.text = busy ? "Чекаємо браузер…" : GoogleText;
                 var status = bootstrap == null ? "Немає об'єкта Firebase у сцені." : bootstrap.Status;
                 _loginStatus.text = status;
                 if (_modalStatus != null && _modal != null && _modal.activeSelf && _emailField != null)
@@ -194,19 +196,27 @@ namespace VRoom
             _modalStatus.text = "Створюємо…";
             try
             {
-                await _store.CreateAsync(name);
+                if ((name ?? "").Trim().Length == 0) throw new ArgumentException("Введіть назву проєкту.");
+                try
+                {
+                    await _store.CreateAsync(name);   // saved in the account when there is one
+                }
+                catch (ArgumentException)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    // no account, no connection or no access to the database: the project still works, on this computer
+                }
+
+                _startProjectName = name.Trim();
                 EnterApartment();
             }
             catch (ArgumentException exception)
             {
                 _modalStatus.color = Bad;
                 _modalStatus.text = exception.Message;
-            }
-            catch (Exception exception)
-            {
-                var denied = exception.Message.IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0;
-                _modalStatus.color = Bad;
-                _modalStatus.text = denied ? "Немає доступу до бази даних. Можна відкрити редактор без проєкту." : "Не вдалося створити: " + exception.Message;
             }
             finally
             {
@@ -237,6 +247,7 @@ namespace VRoom
             var builder = new GameObject("ApartmentWallBuilder").AddComponent<ApartmentWallBuilder>();
             builder.UseShell = true;   // the editor screen replaces the old window
             var shell = builder.gameObject.AddComponent<EditorShell>();
+            shell.StartProjectName = _startProjectName;
             shell.Init(builder, font);
             shell.OnSignOut = () => { bootstrap?.SignOut(); ReturnToLogin(); };
             shell.OnDeleteAccount = async () =>
@@ -410,8 +421,7 @@ namespace VRoom
 
             // Google: a white pill with the coloured G
             _googleButton = MakeButton(page, "Google", 190f, 540f, 580f, 86f, Color.white, 43f, () => { if (bootstrap != null) bootstrap.SignInWithGoogle(); });
-            Label(_googleButton.transform, "<color=#4285F4>G</color>", 44f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 150f, 14f, 60f, 58f);
-            _googleLabel = Label(_googleButton.transform, "Увійти через Google", 30f, Hex("1B1730"), FontStyles.Bold, TextAlignmentOptions.Left, 220f, 14f, 340f, 58f);
+            _googleLabel = Label(_googleButton.transform, GoogleText, 30f, Hex("1B1730"), FontStyles.Bold, TextAlignmentOptions.Center, 0f, 14f, 580f, 58f);
 
             Rule(page, 210f, 666f, 160f);
             Label(page, "або", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Center, 190f + 250f, 650f, 80f, 36f);
@@ -511,8 +521,8 @@ namespace VRoom
             _modalStatus = Label(card, "", 24f, Bad, FontStyles.Bold, TextAlignmentOptions.TopLeft, 48f, height - 110f, 664f, 60f);
             if (quitButton)
             {
-                // the program can be closed even while a dialog is open
-                var cross = MakeButton(card, "Quit", 696f, 30f, 48f, 48f, PanelHi, 24f, AskQuit);
+                // the cross of a small dialog only closes that dialog (the program is closed by the cross of the main screen)
+                var cross = MakeButton(card, "Quit", 696f, 30f, 48f, 48f, PanelHi, 24f, () => { if (!_updating) CloseModal(); });
                 var crossIcon = NewRect("Icon", cross.transform);
                 Place(crossIcon, 12f, 12f, 24f, 24f);
                 var crossImage = crossIcon.gameObject.AddComponent<Image>();
@@ -560,6 +570,7 @@ namespace VRoom
             var card = OpenModal("Вхід за допомогою email", 640f);
             Label(card, "Пошта", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 130f, 300f, 30f);
             _emailField = Field(card, 48f, 164f, 664f, 72f, "name@example.com", false);
+            StartCoroutine(FocusLater(_emailField));
             Label(card, "Пароль", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 256f, 300f, 30f);
             _passwordField = Field(card, 48f, 290f, 664f, 72f, "", true);
             MakeButton(card, "SignIn", 48f, 392f, 320f, 76f, Accent, 38f, () => bootstrap?.SignInWithEmail(_emailField.text, _passwordField.text));
@@ -573,12 +584,25 @@ namespace VRoom
             _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -560f);
         }
 
+        // The click that opened a dialog may still take the selection, so the field is focused a moment later.
+        private System.Collections.IEnumerator FocusLater(TMP_InputField field)
+        {
+            yield return null;
+            yield return null;
+            if (field != null && field.gameObject.activeInHierarchy)
+            {
+                UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(field.gameObject);
+                field.ActivateInputField();
+            }
+        }
+
         private void OpenCreateModal()
         {
             var card = OpenModal("Новий проєкт", 440f);
             Label(card, "Назва проєкту", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 130f, 400f, 30f);
             _nameField = Field(card, 48f, 164f, 664f, 72f, "Моя квартира", false);
             _nameField.onSubmit.AddListener(_ => Create(_nameField.text));
+            StartCoroutine(FocusLater(_nameField));
             var create = MakeButton(card, "Create", 48f, 262f, 320f, 76f, Accent, 38f, () => Create(_nameField.text));
             Label(create.transform, "Створити", 28f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
             var cancel = MakeButton(card, "Cancel", 392f, 262f, 320f, 76f, PanelHi, 38f, CloseModal);
@@ -700,19 +724,23 @@ namespace VRoom
             var inner = NewRect("Inner", button.transform);
             Place(inner, 2f, 2f, w - 4f, h - 4f);
             Rounded(inner, Bg, h * 0.5f - 2f, false);
-            var textX = 0f;
+            var text = Label(button.transform, label, 28f, TextC, FontStyles.Normal, TextAlignmentOptions.Center, 0f, (h - 44f) * 0.5f, w, 44f);
             if (icon != null)
             {
+                // the icon and the words form one group in the middle of the button
+                const float iconSize = 36f, gap = 14f;
+                float textWidth = text.GetPreferredValues(label).x;
+                float left = (w - (iconSize + gap + textWidth)) * 0.5f;
+                Place(text.rectTransform, left + iconSize + gap, (h - 44f) * 0.5f, textWidth + 8f, 44f);
+                text.alignment = TextAlignmentOptions.Left;
                 var iconRect = NewRect("Icon", button.transform);
-                Place(iconRect, w * 0.5f - 190f, h * 0.5f - 18f, 36f, 36f);
+                Place(iconRect, left, h * 0.5f - 18f, iconSize, iconSize);
                 var image = iconRect.gameObject.AddComponent<Image>();
                 image.sprite = Icon(icon);
                 image.color = TextC;
                 image.raycastTarget = false;
-                textX = 20f;
             }
 
-            Label(button.transform, label, 28f, TextC, FontStyles.Normal, TextAlignmentOptions.Center, textX, (h - 44f) * 0.5f, w, 44f);
             return button;
         }
 
@@ -741,6 +769,28 @@ namespace VRoom
             Label(rect, body, 20f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 104f, 56f, w - 130f, 50f);
         }
 
+        // Draws a blinking bar at the end of the typed text while the field is focused.
+        private class FieldCaret : MonoBehaviour
+        {
+            public TMP_InputField Input;
+            public TMP_Text Text;
+            public RectTransform Bar, Area;
+
+            private void Update()
+            {
+                var show = Input != null && Input.isFocused && ((int)(Time.unscaledTime * 1.8f) % 2 == 0 || Input.text.Length > 0 && Time.unscaledTime - _typed < 0.5f);
+                if (Input != null && Input.text != _last) { _last = Input.text; _typed = Time.unscaledTime; }
+                Bar.gameObject.SetActive(show);
+                if (!show) return;
+                var textWidth = Input.text.Length == 0 ? 0f : Text.GetPreferredValues(Input.text).x;
+                var limit = Mathf.Max(0f, Area.rect.width - 4f);
+                Bar.anchoredPosition = new Vector2(Mathf.Min(textWidth + 2f, limit), 0f);
+            }
+
+            private string _last = "";
+            private float _typed;
+        }
+
         private TMP_InputField Field(Transform parent, float x, float y, float w, float h, string hint, bool password)
         {
             var rect = NewRect("Field", parent);
@@ -763,6 +813,20 @@ namespace VRoom
 
             var input = rect.gameObject.AddComponent<TMP_InputField>();
             input.targetGraphic = image;
+
+            // our own blinking bar after the last letter: it always shows where the typing continues
+            var bar = NewRect("Caret", area);
+            bar.anchorMin = bar.anchorMax = new Vector2(0f, 0.5f);
+            bar.pivot = new Vector2(0f, 0.5f);
+            bar.sizeDelta = new Vector2(3f, h * 0.55f);
+            var barImage = bar.gameObject.AddComponent<Image>();
+            barImage.color = Color.white;
+            barImage.raycastTarget = false;
+            var caret = rect.gameObject.AddComponent<FieldCaret>();
+            caret.Input = input;
+            caret.Text = text;
+            caret.Bar = bar;
+            caret.Area = area;
             input.textViewport = area;
             input.textComponent = text;
             input.placeholder = placeholder;
@@ -770,7 +834,11 @@ namespace VRoom
             input.pointSize = 30f;
             input.lineType = TMP_InputField.LineType.SingleLine;
             input.contentType = password ? TMP_InputField.ContentType.Password : TMP_InputField.ContentType.Standard;
-            input.caretColor = TextC;
+            input.customCaretColor = true;
+            input.caretColor = new Color(1f, 1f, 1f, 0f);   // the built-in caret is hidden: FieldCaret draws the bar
+            input.caretWidth = 1;
+            input.caretBlinkRate = 0.9f;
+            input.onFocusSelectAll = false;     // the cursor appears where the field is clicked
             input.selectionColor = new Color(Accent.r, Accent.g, Accent.b, 0.4f);
             return input;
         }

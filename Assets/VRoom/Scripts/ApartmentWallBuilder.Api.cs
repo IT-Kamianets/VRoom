@@ -67,6 +67,35 @@ namespace VRoom
 
         public void OpenProjectAt(int i) { if (i >= 0 && i < _projects.Count) OpenProject(i); }
         public void CreateProjectNamed(string name) { _newName = name ?? ""; CreateProject(); }
+        /// <summary>Opens the saved project with this name, or creates (and saves) it when there is none yet.</summary>
+        public void OpenOrCreateProject(string name)
+        {
+            name = (name ?? "").Trim();
+            int i = _projects.FindIndex(p => p.name == name);
+            if (i >= 0) OpenProject(i); else CreateProjectNamed(name);
+        }
+        /// <summary>True while the open project is an unnamed draft that is not saved yet.</summary>
+        public bool IsDraft => Ready && _projects[_cur].draft;
+
+        /// <summary>"Continue without a project": an empty, unsaved project to build in; naming it saves it.</summary>
+        public void CreateDraftProject()
+        {
+            Save();
+            string name = "Без назви";
+            for (int n = 2; _projects.Exists(p => p.name == name); n++) name = "Без назви " + n;
+            _projects.Add(new Project { name = name, draft = true });
+            OpenProject(_projects.Count - 1, false);
+            _message = "Нова порожня квартира. Вводь стіни; назву можна змінити, натиснувши на картку внизу.";
+        }
+
+        public void RenameProjectAt(int i, string name)
+        {
+            if (i < 0 || i >= _projects.Count || string.IsNullOrWhiteSpace(name)) return;
+            _projects[i].name = name.Trim();
+            _projects[i].draft = false;   // a named project is saved
+            Save();
+            Version++;
+        }
         public void DeleteProjectAt(int i) { if (i >= 0 && i < _projects.Count) DeleteProject(i); }
         public void SaveNow() { Save(); _message = "Збережено."; _error = false; Version++; }
 

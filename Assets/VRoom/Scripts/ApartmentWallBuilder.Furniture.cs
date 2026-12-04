@@ -55,6 +55,17 @@ namespace VRoom
 
         // ---------------------------------------------------------------- the public face
 
+        bool _menuOpen;
+        GameObject _pressPiece;
+        Vector2 _pressMouse;
+        float _pressAngle, _turnValidAngle;
+        bool _pressTurning;
+        Snapshot _pressBefore;
+
+        /// <summary>True after a right click on a piece: the shell shows its small window (turn, delete).</summary>
+        public bool FurnitureMenuOpen => _menuOpen && _selFurniture != null && _carry == null;
+        public void CloseFurnitureMenu() { _menuOpen = false; Version++; }
+
         public bool FurnitureSelected => _selFurniture != null;
         public string SelectedFurnitureName => _selFurniture != null && _info.TryGetValue(_selFurniture, out var info) ? info.Title : "";
         public int FurnitureCount => _furniture.Count;
@@ -236,6 +247,7 @@ namespace VRoom
                     _restoring = 0;
                     _loadingModel = false;
                     if (failed > 0) { _error = true; _message = "Не вдалося відновити меблів: " + failed + "."; }
+                    Save();   // the restored furniture (e.g. after Undo) is what the project keeps
                     Version++;
                 }
             }
@@ -390,14 +402,18 @@ namespace VRoom
 
         // ---------------------------------------------------------------- carrying, putting down, selecting
 
+        Snapshot _carryBefore;
+
         void BeginCarry(GameObject piece, bool existing)
         {
             _carry = piece;
             _carryExisting = existing;
+            _carryBefore = existing ? Take() : null;   // how things were before the move, for Undo
             _carryFromPosition = piece.transform.position;
             _carryFromTurn = piece.transform.eulerAngles.y;
             _carryTurn = _carryFromTurn;
             _selFurniture = existing ? piece : null;
+            _menuOpen = false;
             _hoverFurniture = null;
             Version++;
         }
@@ -442,6 +458,7 @@ namespace VRoom
         void DeleteFurniture(GameObject piece)
         {
             string name = _info.TryGetValue(piece, out var info) ? info.Title : "";
+            if (_carry == piece && _carryExisting && _carryBefore != null) PushSnapshot(_carryBefore); else PushUndo();
             if (_carry == piece) _carry = null;
             if (_selFurniture == piece) _selFurniture = null;
             if (_hoverFurniture == piece) _hoverFurniture = null;
@@ -457,6 +474,7 @@ namespace VRoom
         void TurnPlaced(GameObject piece, float angle)
         {
             float before = piece.transform.eulerAngles.y;
+            var snapshot = Take();
             piece.transform.rotation = Quaternion.Euler(0f, angle, 0f);
             if (!CanStand(piece, out var reason))
             {
@@ -465,6 +483,7 @@ namespace VRoom
             }
             else
             {
+                PushSnapshot(snapshot);
                 Save();
                 _error = false;
                 _message = "Кут: " + Mathf.Repeat(angle, 360f).ToString("0", CultureInfo.InvariantCulture) + "°.";
@@ -549,17 +568,47 @@ namespace VRoom
 
             if (e.type == EventType.KeyDown && !typing)
             {
-                float turn = 0f;
-                if (e.keyCode == KeyCode.Period || e.keyCode == KeyCode.R) turn = 90f;
-                else if (e.keyCode == KeyCode.Comma) turn = -90f;
-                else if (e.keyCode == KeyCode.E) turn = 15f;
-                else if (e.keyCode == KeyCode.Q) turn = -15f;
-                if (turn != 0f && (_carry != null || _selFurniture != null)) { UiRotateFurniture(turn); e.Use(); return; }
-
                 if (_carry != null && e.keyCode == KeyCode.Escape) { EndCarry(); e.Use(); return; }
                 if (_carry != null && e.keyCode == KeyCode.Delete)
                 {
                     if (_carryExisting) DeleteFurniture(_carry); else EndCarry();
+                    e.Use();
+                    return;
+                }
+            }
+
+            if (_pressPiece != null)
+            {
+                // the left button is held on a piece: dragging sideways turns it, a plain click picks it up to move
+                if (e.type == EventType.MouseDrag && e.button == 0)
+                {
+                    if (!_pressTurning && Mathf.Abs(e.mousePosition.x - _pressMouse.x) > 6f) { _pressTurning = true; _pressBefore = Take(); }
+                    if (_pressTurning)
+                    {
+                        float a = Mathf.Round((_pressAngle + (e.mousePosition.x - _pressMouse.x) * 0.7f) / 5f) * 5f;
+                        _pressPiece.transform.rotation = Quaternion.Euler(0f, a, 0f);
+                        if (CanStand(_pressPiece, out _)) _turnValidAngle = a;
+                        else _pressPiece.transform.rotation = Quaternion.Euler(0f, _turnValidAngle, 0f);
+                    }
+
+                    e.Use();
+                    return;
+                }
+
+                if (e.rawType == EventType.MouseUp && e.button == 0)
+                {
+                    var piece = _pressPiece;
+                    _pressPiece = null;
+                    if (_pressTurning)
+                    {
+                        PushSnapshot(_pressBefore);
+                        Save();
+                        _error = false;
+                        _message = "Кут: " + Mathf.Repeat(piece.transform.eulerAngles.y, 360f).ToString("0", CultureInfo.InvariantCulture) + "°.";
+                        Version++;
+                    }
+                    else BeginCarry(piece, true);
+
                     e.Use();
                     return;
                 }
@@ -580,6 +629,7 @@ namespace VRoom
                 }
                 else if (_carryExisting)
                 {
+                    if (_carryBefore != null) PushSnapshot(_carryBefore);
                     _carry = null;
                     Save();
                     _error = false;
@@ -588,19 +638,28 @@ namespace VRoom
                 }
                 else
                 {
-                    // put down; the next copy of the same model is ready on the cursor
+                    // put down: one piece per pick, nothing stays on the cursor
                     var placed = _carry;
+                    PushUndo();
                     _furniture.Add(placed);
                     Save();
                     _error = false;
-                    _message = "«" + _info[placed].Title + "» поставлено. Клацніть ще раз для іншої копії, Esc: закінчити.";
-                    _carry = CopyOf(placed);
-                    _carryExisting = false;
-                    _carryTurn = placed.transform.eulerAngles.y;
+                    _message = "«" + _info[placed].Title + "» поставлено. Права кнопка миші на меблях: повернути або видалити.";
+                    _carry = null;
                     Version++;
                 }
 
                 e.Use();
+                return;
+            }
+
+            if (e.button == 1 && canPick)
+            {
+                // right click: select the piece and open its small window (turn arrows, delete)
+                var rightPicked = PickFurniture(ray);
+                _menuOpen = rightPicked != null;
+                if (rightPicked != null) SelectFurniture(rightPicked);
+                Version++;
                 return;
             }
 
@@ -609,7 +668,11 @@ namespace VRoom
             if (picked != null)
             {
                 SelectFurniture(picked);
-                BeginCarry(picked, true);
+                _pressPiece = picked;
+                _pressMouse = e.mousePosition;
+                _pressAngle = picked.transform.eulerAngles.y;
+                _turnValidAngle = _pressAngle;
+                _pressTurning = false;
                 e.Use();
             }
             else if (_selFurniture != null)

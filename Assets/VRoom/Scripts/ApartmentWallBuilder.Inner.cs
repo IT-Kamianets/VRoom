@@ -160,7 +160,7 @@ namespace VRoom
             return end;
         }
 
-        void DrawInnerRepaint(Camera cam, float s)
+        void DrawInnerRepaint(Camera cam, float s, bool overWindow)
         {
             for (int i = 0; i < _inner.Count; i++)
             {
@@ -185,6 +185,7 @@ namespace VRoom
                 }
             }
 
+            DrawSnapMarker(cam, s, overWindow);
             if (_drawStart.HasValue)
             {
                 Line(WorldToGui(cam, _drawStart.Value), WorldToGui(cam, _drawEnd), 4f * s, new Color(1f, 1f, 1f, 0.85f));
@@ -204,7 +205,7 @@ namespace VRoom
             {
                 if (e.type == EventType.MouseDrag)
                 {
-                    MoveInnerEnd(_dragInnerIndex, _dragInnerEnd, SnapPoint(GuiToWorld(cam, e.mousePosition)));
+                    MoveInnerEnd(_dragInnerIndex, _dragInnerEnd, SnapWallPoint(cam, GuiToWorld(cam, e.mousePosition), InnerOtherEnd(_dragInnerIndex, _dragInnerEnd), _dragInnerIndex, out _));
                     e.Use();
                 }
                 else if (e.rawType == EventType.MouseUp)
@@ -223,7 +224,7 @@ namespace VRoom
             {
                 if (e.type == EventType.MouseDrag)
                 {
-                    _drawEnd = AxisSnap(_drawStart.Value, SnapPoint(GuiToWorld(cam, e.mousePosition)));
+                    _drawEnd = SnapWallPoint(cam, GuiToWorld(cam, e.mousePosition), _drawStart.Value, -1, out _drawEndKind);
                     e.Use();
                 }
                 else if (e.rawType == EventType.MouseUp)
@@ -238,6 +239,7 @@ namespace VRoom
                         _selInner = _inner.Count - 1;
                         _selected = -1;
                         FillSelectedInner();
+                        _roomWatch = true;   // a closed room asks for its name
                         _message = "Стіну додано: " + Vector2.Distance(start, end).ToString("0.00", CultureInfo.InvariantCulture) + " м.";
                         _error = false;
                         Rebuild();
@@ -253,7 +255,7 @@ namespace VRoom
 
             if (_drawInner)
             {
-                _drawStart = SnapPoint(GuiToWorld(cam, e.mousePosition));
+                _drawStart = SnapWallPoint(cam, GuiToWorld(cam, e.mousePosition), null, -1, out _drawEndKind);
                 _drawEnd = _drawStart.Value;
                 e.Use();
                 return true;
@@ -297,6 +299,8 @@ namespace VRoom
 
             return false;
         }
+
+        Vector2 InnerOtherEnd(int index, int end) => end == 0 ? new Vector2(_inner[index].x2, _inner[index].z2) : new Vector2(_inner[index].x1, _inner[index].z1);
 
         void MoveInnerEnd(int index, int end, Vector2 p)
         {

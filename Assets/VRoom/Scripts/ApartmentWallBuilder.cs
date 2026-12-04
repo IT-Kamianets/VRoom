@@ -21,7 +21,7 @@ namespace VRoom
 
         [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
-        [System.Serializable] class Project { public string name; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<Piece> furniture = new List<Piece>(); }
+        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); }
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
@@ -64,9 +64,21 @@ namespace VRoom
                     _projects[_cur].oz = _origin.y;
                     _projects[_cur].h0 = _h0;
                     _projects[_cur].inner = _inner;
+                    _projects[_cur].rooms = _roomLabels;
                     if (!FurnitureLoading) _projects[_cur].furniture = CollectFurniture();   // while pieces are still being restored the saved list stays as it is
                 }
-                System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(new SaveData { projects = _projects, current = _cur }));
+                // an empty draft ("continue without a project") is not written to the file until something is built in it
+                var saved = new List<Project>();
+                int savedCur = -1;
+                for (int i = 0; i < _projects.Count; i++)
+                {
+                    if (_projects[i].draft && _projects[i].walls.Count == 0) continue;   // an empty draft is not kept
+                    _projects[i].draft = false;                                          // once something is built it is a saved project
+                    if (i == _cur) savedCur = saved.Count;
+                    saved.Add(_projects[i]);
+                }
+
+                System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
             }
             catch (System.Exception e) { Debug.LogWarning("Не вдалося зберегти проєкти: " + e.Message); }
         }
@@ -116,6 +128,8 @@ namespace VRoom
             _origin = new Vector2(_projects[index].ox, _projects[index].oz);
             _h0 = _projects[index].h0;
             _inner = new List<Inner>(_projects[index].inner ?? new List<Inner>());
+            _roomLabels = new List<RoomLabel>(_projects[index].rooms ?? new List<RoomLabel>());
+            _roomMenu = -1;
             _selInner = -1;
             _drawInner = false;
             ClearHistory();
@@ -138,6 +152,55 @@ namespace VRoom
             _newName = "";
             OpenProject(_projects.Count - 1, false);
             _message = "Проєкт «" + name + "» створено. Вводь стіни.";
+            Save();   // an empty project is kept at once, so it is in the list next time
+        }
+
+        /// <summary>Names of the projects saved on this computer, oldest first (read from the save file, no builder needed).</summary>
+        public static List<string> SavedProjectNames()
+        {
+            var names = new List<string>();
+            try
+            {
+                if (System.IO.File.Exists(SavePath))
+                {
+                    var data = JsonUtility.FromJson<SaveData>(System.IO.File.ReadAllText(SavePath));
+                    if (data?.projects != null) foreach (var p in data.projects) names.Add(p.name);
+                }
+            }
+            catch (System.Exception) { }
+            return names;
+        }
+
+        /// <summary>Renames a project in the save file (used by the start screen, when no builder is running).</summary>
+        public static void RenameSavedProject(string oldName, string newName)
+        {
+            try
+            {
+                if (!System.IO.File.Exists(SavePath)) return;
+                var data = JsonUtility.FromJson<SaveData>(System.IO.File.ReadAllText(SavePath));
+                var project = data?.projects?.Find(p => p.name == oldName);
+                if (project == null) return;
+                project.name = newName;
+                System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(data));
+            }
+            catch (System.Exception e) { Debug.LogWarning("Не вдалося перейменувати проєкт: " + e.Message); }
+        }
+
+        /// <summary>Deletes a project from the save file (used by the start screen).</summary>
+        public static void DeleteSavedProject(string name)
+        {
+            try
+            {
+                if (!System.IO.File.Exists(SavePath)) return;
+                var data = JsonUtility.FromJson<SaveData>(System.IO.File.ReadAllText(SavePath));
+                int index = data?.projects == null ? -1 : data.projects.FindIndex(p => p.name == name);
+                if (index < 0) return;
+                data.projects.RemoveAt(index);
+                if (data.current == index) data.current = -1;
+                else if (data.current > index) data.current--;
+                System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(data));
+            }
+            catch (System.Exception e) { Debug.LogWarning("Не вдалося видалити проєкт: " + e.Message); }
         }
 
         void DeleteProject(int index)
@@ -148,6 +211,7 @@ namespace VRoom
                 _cur = -1;
                 _walls = new List<Wall>();
                 _inner = new List<Inner>();
+                _roomLabels = new List<RoomLabel>();
                 _closed = false;
                 ClearHistory();
                 ClearFurniture();
@@ -346,6 +410,7 @@ namespace VRoom
             PushUndo();
             _walls.Clear();
             _inner.Clear();
+            _roomLabels.Clear();
             _selInner = -1;
             _closed = false;
             _origin = Vector2.zero;
@@ -377,6 +442,7 @@ namespace VRoom
             if (!Dragging) Save();   // while a corner is being dragged, save once when the mouse is released
             BeginFittings();
             BuildInner();
+            ComputeRooms();
             if (_wall != null) Destroy(_wall);
             if (_walls.Count == 0) { if (_floor != null) Destroy(_floor); BuildFittings(); return; }
 
@@ -432,6 +498,22 @@ namespace VRoom
             mat.color = new Color(0.075f, 0.09f, 0.20f);
             mat.SetFloat("_Smoothness", 0.1f);
             ground.GetComponent<Renderer>().sharedMaterial = mat;
+            _groundMat = mat;
+            if (_lightBackdrop) ApplyBackdrop(true);
+        }
+
+        Material _groundMat;
+        bool _lightBackdrop;
+
+        /// <summary>Sky, haze and ground colours for the light or the dark theme of the editor screen.</summary>
+        public void ApplyBackdrop(bool light)
+        {
+            _lightBackdrop = light;
+            var sky = light ? new Color(0.84f, 0.84f, 0.94f) : new Color(0.045f, 0.05f, 0.12f);
+            var cam = Camera.main;
+            if (cam != null) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = sky; }
+            RenderSettings.fogColor = sky;
+            if (_groundMat != null) _groundMat.color = light ? new Color(0.72f, 0.74f, 0.89f) : new Color(0.075f, 0.09f, 0.20f);
         }
 
         // GUI buttons only queue an action; it runs here, outside OnGUI, so the lists never change in the middle of drawing.

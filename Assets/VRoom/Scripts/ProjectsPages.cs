@@ -170,7 +170,7 @@ namespace VRoom
             _nameInput.pointSize = 26f;
             _nameInput.characterLimit = 40;
             _nameInput.lineType = TMP_InputField.LineType.SingleLine;
-            _nameInput.caretColor = Color.black;
+            FieldCaret.Attach(_nameInput, areaRect, text, 34f, Color.black);
             _nameInput.selectionColor = new Color(0.45f, 0.07f, 0.10f, 0.35f);
             _nameInput.onSubmit.AddListener(_ => Create());
 

@@ -76,6 +76,21 @@ namespace VRoom
             return project;
         }
 
+        /// <summary>Renames the account's project with this name; does nothing when the account has none like it.</summary>
+        public async Task RenameByNameAsync(string oldName, string newName)
+        {
+            var project = Items.Find(p => p.name == oldName);
+            if (project == null) return;
+            project.name = (newName ?? "").Trim();
+            await SaveAsync();
+        }
+
+        public Task DeleteByNameAsync(string name)
+        {
+            var project = Items.Find(p => p.name == name);
+            return project == null ? Task.CompletedTask : DeleteAsync(project.id);
+        }
+
         public async Task DeleteAsync(string id)
         {
             var project = Items.Find(p => p.id == id);

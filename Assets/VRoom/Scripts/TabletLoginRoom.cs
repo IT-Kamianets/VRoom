@@ -16,6 +16,7 @@ namespace VRoom
     public class TabletLoginRoom : MonoBehaviour
     {
         private const string ShowStartKey = "vroom.showStart";
+        private const string LastProjectKey = "vroom.lastProject";   // the project to reopen on the next start
 
         [SerializeField] private FirebaseBootstrap bootstrap;
         [SerializeField] private TMP_FontAsset font;
@@ -25,28 +26,40 @@ namespace VRoom
 
         private enum Page { Loading, Login, Start }
 
-        private static readonly Color Bg = Hex("0B0B18");
-        private static readonly Color Panel = Hex("151422");
-        private static readonly Color PanelHi = Hex("1F1D33");
-        private static readonly Color Line = Hex("2C2A45");
-        private static readonly Color Accent = Hex("9269EF");
-        private static readonly Color AccentDim = Hex("2A2254");
-        private static readonly Color TextC = Hex("F3F1FF");
-        private static readonly Color Muted = Hex("A19CB8");
-        private static readonly Color Bad = Hex("FF7B7B");
-        private const string AccentTag = "#9269EF";
+        // the colours follow the theme chosen in the editor (light until the player picks dark)
+        private static Color Bg, Panel, PanelHi, Line, Accent, AccentDim, TextC, Muted, Bad;
+        private static bool _light = true;
+        private const string ThemeKey = "VRoomLightTheme";
+        private static string AccentTag = "#7C4DF0";
+
+        private static void ApplyColors()
+        {
+            _light = PlayerPrefs.GetInt(ThemeKey, 1) == 1;
+            AccentTag = _light ? "#7C4DF0" : "#9269EF";
+            if (_light)
+            {
+                Bg = Hex("FAF9FE"); Panel = Hex("FFFFFF"); PanelHi = Hex("E9E5F6"); Line = Hex("CFCBE0");
+                Accent = Hex("7C4DF0"); AccentDim = Hex("E3DAFF"); TextC = Hex("1A1630"); Muted = Hex("4A4560"); Bad = Hex("D64545");
+            }
+            else
+            {
+                Bg = Hex("0B0B18"); Panel = Hex("151422"); PanelHi = Hex("1F1D33"); Line = Hex("2C2A45");
+                Accent = Hex("9269EF"); AccentDim = Hex("2A2254"); TextC = Hex("F3F1FF"); Muted = Hex("A19CB8"); Bad = Hex("FF7B7B");
+            }
+        }
 
         private Page _page = Page.Loading;
         private Canvas _canvas;
         private RectTransform _root;
         private GameObject _loadingPage, _loginPage, _startPage, _modal;
-        private const string GoogleText = "<size=40><color=#4285F4>G</color></size>   Увійти через Google";
+        private const string GoogleText = "<size=40>G</size>   Увійти через Google";
+        private bool _startBlank;               // "continue without a project"
         private string _startProjectName;   // the name typed in "new project"
         private Button _googleButton;
         private TMP_Text _googleLabel, _loginStatus, _modalStatus;
         private TMP_InputField _emailField, _passwordField, _nameField;
         private ProjectStore _store;
-        private Sprite _round, _logo, _art, _glow;
+        private Sprite _round, _logo, _art, _artLight, _glow;
         private readonly Dictionary<string, Sprite> _icons = new Dictionary<string, Sprite>();
         private float _startTime;
         private bool _entered, _loadingProjects, _creating;
@@ -59,6 +72,7 @@ namespace VRoom
         private void Start()
         {
             _startTime = Time.time;
+            ApplyColors();
             if (viewCamera == null)
             {
                 viewCamera = Camera.main;
@@ -78,6 +92,7 @@ namespace VRoom
             _round = MakeRounded(24);
             _logo = LoadSprite("vroom-logo");
             _art = LoadSprite("vroom-room");
+            _artLight = LoadSprite("vroom-login-light");
             _glow = MakeGlow();
             BuildCanvas();
             BuildLoading();
@@ -156,9 +171,13 @@ namespace VRoom
             SetPage(Page.Start);
             _store = new ProjectStore(EngineFirebase.Current);
             LoadProjects();
-            if (PlayerPrefs.GetInt(ShowStartKey, 1) == 0)
+            // the start screen is skipped: the project worked on last time opens at once (the first start still shows it)
+            string last = PlayerPrefs.GetString(LastProjectKey, "");
+            if (PlayerPrefs.GetInt(ShowStartKey, 0) == 0)
             {
-                EnterApartment();   // the player turned the start screen off
+                _startProjectName = last.Length > 0 ? last : null;   // none remembered yet: the editor opens the latest saved one
+                _startBlank = false;
+                EnterApartment();
             }
         }
 
@@ -211,6 +230,7 @@ namespace VRoom
                 }
 
                 _startProjectName = name.Trim();
+                _startBlank = false;
                 EnterApartment();
             }
             catch (ArgumentException exception)
@@ -233,6 +253,8 @@ namespace VRoom
             }
 
             _entered = true;
+            if (!string.IsNullOrEmpty(_startProjectName)) PlayerPrefs.SetString(LastProjectKey, _startProjectName);
+            else if (_startBlank) PlayerPrefs.DeleteKey(LastProjectKey);
             _canvas.gameObject.SetActive(false);
             if (viewCamera != null)
             {
@@ -248,8 +270,19 @@ namespace VRoom
             builder.UseShell = true;   // the editor screen replaces the old window
             var shell = builder.gameObject.AddComponent<EditorShell>();
             shell.StartProjectName = _startProjectName;
+            shell.StartBlank = _startBlank;
             shell.Init(builder, font);
-            shell.OnSignOut = () => { bootstrap?.SignOut(); ReturnToLogin(); };
+            var accountProjects = _store;
+            shell.OnProjectRenamed = async (oldName, newName) =>
+            {
+                try { if (accountProjects != null) await accountProjects.RenameByNameAsync(oldName, newName); } catch (Exception) { }
+            };
+            shell.OnProjectDeleted = async name =>
+            {
+                try { if (accountProjects != null) await accountProjects.DeleteByNameAsync(name); } catch (Exception) { }
+                ReturnToStart();   // the open project is gone: back to the start screen
+            };
+            shell.OnSignOut =() => { PlayerPrefs.DeleteKey(LastProjectKey); bootstrap?.SignOut(); ReturnToLogin(); };
             shell.OnDeleteAccount = async () =>
             {
                 var error = bootstrap != null ? await bootstrap.DeleteAccountAsync() : "Немає з'єднання з Firebase.";
@@ -308,8 +341,24 @@ namespace VRoom
         }
 
         // After signing out or deleting the account: the editor is removed and the sign-in screen comes back.
-        private void ReturnToLogin()
+        // Back to the start screen (new / open project) after the open project was deleted.
+        private void ReturnToStart()
         {
+            ReturnToLogin(Page.Start);
+            _store = new ProjectStore(EngineFirebase.Current);
+            LoadProjects();
+        }
+
+        private void ReturnToLogin(Page page = Page.Login)
+        {
+            // the theme may have been changed in the editor: the screens are built again in the colours of the current one
+            ApplyColors();
+            if (_canvas != null) Destroy(_canvas.gameObject);
+            BuildCanvas();
+            BuildLoading();
+            BuildLogin();
+            BuildStart();
+
             var builder = FindFirstObjectByType<ApartmentWallBuilder>();
             if (builder != null)
             {
@@ -326,10 +375,12 @@ namespace VRoom
             }
 
             _store = null;
+            _startProjectName = null;
+            _startBlank = false;
             _entered = false;
             _canvas.gameObject.SetActive(true);
             _startTime = Time.time;
-            SetPage(Page.Login);
+            SetPage(page);
         }
 
         // ---------------------------------------------------------------- the canvas and the shared parts
@@ -357,15 +408,27 @@ namespace VRoom
             var page = NewRect(name, _root);
             Stretch(page);
 
-            // violet glow behind the picture and the picture itself
-            var glow = NewRect("Glow", page);
-            Place(glow, 760f, 40f, 1260f, 1000f);
-            var glowImage = glow.gameObject.AddComponent<Image>();
-            glowImage.sprite = _glow;
-            glowImage.color = new Color(0.45f, 0.30f, 0.95f, 0.30f);
-            glowImage.raycastTarget = false;
+            if (_light && _artLight != null)
+            {
+                // the light picture: the whole right side (the pale arc, the plan lines and the room) as one image
+                var whole = NewRect("Right side", page);
+                Place(whole, 806.7f, 0f, 1113.3f, 1080f);
+                var wholeImage = whole.gameObject.AddComponent<Image>();
+                wholeImage.sprite = _artLight;
+                wholeImage.raycastTarget = false;
+            }
+            else
+            {
+                // violet glow behind the picture and the picture itself
+                var glow = NewRect("Glow", page);
+                Place(glow, 760f, 40f, 1260f, 1000f);
+                var glowImage = glow.gameObject.AddComponent<Image>();
+                glowImage.sprite = _glow;
+                glowImage.color = _light ? new Color(0.55f, 0.42f, 0.98f, 0.16f) : new Color(0.45f, 0.30f, 0.95f, 0.30f);
+                glowImage.raycastTarget = false;
+            }
 
-            if (_art != null)
+            if (_art != null && !(_light && _artLight != null))
             {
                 var art = NewRect("Room", page);
                 Place(art, 860f, 130f, 1020f, 793f);
@@ -376,7 +439,8 @@ namespace VRoom
             }
 
             // close button
-            var close = MakeButton(page, "Close", 1832f, 36f, 56f, 56f, PanelHi, 28f, AskQuit);
+            if (_light) SoftShadow(page, 1832f, 36f, 56f, 56f, 28f);
+            var close = MakeButton(page, "Close", 1832f, 36f, 56f, 56f, _light ? Panel : PanelHi, 28f, AskQuit);
             var closeIcon = NewRect("Icon", close.transform);
             Place(closeIcon, 14f, 14f, 28f, 28f);
             var closeImage = closeIcon.gameObject.AddComponent<Image>();
@@ -384,6 +448,80 @@ namespace VRoom
             closeImage.color = TextC;
             closeImage.raycastTarget = false;
             return page;
+        }
+
+        // ---------------------------------------------------------------- the light theme's decoration
+
+        private Sprite _circle;
+
+        private static Sprite MakeCircle()
+        {
+            const int size = 256;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color32[size * size];
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    var d = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), new Vector2(size * 0.5f, size * 0.5f));
+                    pixels[y * size + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(size * 0.5f - d));
+                }
+            }
+
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        // A very soft violet shadow under a card or a round button (several faint layers, a little lower than the card).
+        private void SoftShadow(Transform parent, float x, float y, float w, float h, float radius)
+        {
+            for (var k = 1; k <= 4; k++)
+            {
+                var grow = k * 5f;
+                var rect = NewRect("Shadow", parent);
+                Place(rect, x - grow, y - grow + 10f, w + grow * 2f, h + grow * 2f);
+                Rounded(rect, new Color(0.42f, 0.33f, 0.78f, 0.035f), radius + grow, false);
+            }
+        }
+
+        private void Strand(Transform parent, Vector2 a, Vector2 b)
+        {
+            var rect = NewRect("Plan line", parent);
+            rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = new Vector2((a.x + b.x) * 0.5f, -(a.y + b.y) * 0.5f);
+            rect.sizeDelta = new Vector2(Vector2.Distance(a, b), 2f);
+            rect.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Atan2(b.y - a.y, b.x - a.x) * Mathf.Rad2Deg);
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = new Color(0.58f, 0.5f, 0.93f, 0.22f);
+            image.raycastTarget = false;
+        }
+
+        // The light screens: a big pale-violet arc on the right and faint floor-plan lines behind the picture.
+        private void DrawLightDecor(RectTransform page)
+        {
+            if (_circle == null) _circle = MakeCircle();
+            var arc = NewRect("Arc", page);
+            Place(arc, 905f, -250f, 2110f, 2110f);
+            var arcImage = arc.gameObject.AddComponent<Image>();
+            arcImage.sprite = _circle;
+            arcImage.color = new Color(0.90f, 0.87f, 0.99f, 0.55f);
+            arcImage.raycastTarget = false;
+
+            // faint plan drawings, top right and bottom
+            Vector2[][] lines =
+            {
+                new[] { new Vector2(1250f, 250f), new Vector2(1560f, 95f), new Vector2(1790f, 175f), new Vector2(1900f, 230f) },
+                new[] { new Vector2(1390f, 285f), new Vector2(1600f, 175f), new Vector2(1720f, 225f) },
+                new[] { new Vector2(1620f, 60f), new Vector2(1760f, 120f) },
+                new[] { new Vector2(1080f, 880f), new Vector2(1190f, 830f), new Vector2(1340f, 890f), new Vector2(1250f, 940f) },
+                new[] { new Vector2(1190f, 830f), new Vector2(1280f, 790f) },
+            };
+            foreach (var line in lines)
+            {
+                for (var i = 0; i + 1 < line.Length; i++) Strand(page, line[i], line[i + 1]);
+            }
         }
 
         private void Brand(RectTransform page, float x, float y)
@@ -420,8 +558,9 @@ namespace VRoom
             Label(page, "Увійдіть у свій акаунт, щоб продовжити створення 3D інтер'єрів", 32f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 190f, 410f, 580f, 100f);
 
             // Google: a white pill with the coloured G
-            _googleButton = MakeButton(page, "Google", 190f, 540f, 580f, 86f, Color.white, 43f, () => { if (bootstrap != null) bootstrap.SignInWithGoogle(); });
-            _googleLabel = Label(_googleButton.transform, GoogleText, 30f, Hex("1B1730"), FontStyles.Bold, TextAlignmentOptions.Center, 0f, 14f, 580f, 58f);
+            // the main way in: a violet pill
+            _googleButton = MakeButton(page, "Google", 190f, 540f, 580f, 86f, Accent, 43f, () => { if (bootstrap != null) bootstrap.SignInWithGoogle(); });
+            _googleLabel = Label(_googleButton.transform, GoogleText, 30f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 14f, 580f, 58f);
 
             Rule(page, 210f, 666f, 160f);
             Label(page, "або", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Center, 190f + 250f, 650f, 80f, 36f);
@@ -433,7 +572,7 @@ namespace VRoom
             _loginStatus = Label(page, "", 24f, Bad, FontStyles.Bold, TextAlignmentOptions.TopLeft, 190f, 800f, 580f, 70f);
 
             Card(page, 190f, 890f, 580f, 110f, "shield", "Ваші дані в безпеці", "Ми не передаємо вашу інформацію третім особам", false);
-            Card(page, 1260f, 886f, 600f, 110f, "vr", "Працюйте у VR", "Зануртесь у свої проєкти з Meta Quest 3", true);
+            Card(page, _light ? 1254f : 1260f, _light ? 908f : 886f, _light ? 608f : 600f, _light ? 111f : 110f, "vr", "Працюйте у VR", "Зануртесь у свої проєкти з Meta Quest 3", true);
         }
 
         private void BuildStart()
@@ -448,9 +587,10 @@ namespace VRoom
             string[] labels = { "Редагуй\nінтер'єри", "Працюй\nу VR", "Зберігай\nу хмарі", "Швидкий\nстарт" };
             for (var i = 0; i < 4; i++)
             {
+                if (_light) SoftShadow(page, 160f + i * 152f, 600f, 138f, 136f, 22f);
                 var chip = NewRect("Chip " + i, page);
                 Place(chip, 160f + i * 152f, 600f, 138f, 136f);
-                Rounded(chip, PanelHi, 22f);
+                Rounded(chip, _light ? Panel : PanelHi, 22f);
                 var icon = NewRect("Icon", chip);
                 Place(icon, 41f, 14f, 56f, 56f);
                 var image = icon.gameObject.AddComponent<Image>();
@@ -485,7 +625,7 @@ namespace VRoom
             markImage.raycastTarget = false;
             void ApplyBox()
             {
-                var on = PlayerPrefs.GetInt(ShowStartKey, 1) == 1;
+                var on = PlayerPrefs.GetInt(ShowStartKey, 0) == 1;
                 markImage.enabled = on;
                 box.targetGraphic.color = on ? Accent : Line;   // drawn directly, so a click shows at once
             }
@@ -493,12 +633,12 @@ namespace VRoom
             ApplyBox();
             box.onClick.AddListener(() =>
             {
-                PlayerPrefs.SetInt(ShowStartKey, PlayerPrefs.GetInt(ShowStartKey, 1) == 1 ? 0 : 1);
+                PlayerPrefs.SetInt(ShowStartKey, PlayerPrefs.GetInt(ShowStartKey, 0) == 1 ? 0 : 1);
                 ApplyBox();
             });
             Label(page, "Показувати при запуску", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 212f, 996f, 420f, 36f);
 
-            Card(page, 1260f, 886f, 600f, 110f, "bulb", "Порада:", "Використовуйте VR для повного занурення у свій простір.", true);
+            Card(page, _light ? 1254f : 1260f, _light ? 908f : 886f, _light ? 608f : 600f, _light ? 111f : 110f, "bulb", "Порада:", "Використовуйте VR для повного занурення у свій простір.", true);
         }
 
         // ---------------------------------------------------------------- dialogs
@@ -612,7 +752,11 @@ namespace VRoom
 
         private void OpenProjectsModal()
         {
-            var items = _store?.Items ?? new List<ProjectInfo>();
+            // the account's projects plus the ones saved on this computer (e.g. "Моя квартира"), without repeats
+            var names = new List<string>();
+            foreach (var local in ApartmentWallBuilder.SavedProjectNames()) if (!names.Contains(local)) names.Add(local);
+            if (_store != null) foreach (var info in _store.Items) if (!names.Contains(info.name)) names.Add(info.name);
+            var items = names;
             var shown = Mathf.Min(items.Count, 6);
             var height = 330f + Mathf.Max(1, shown) * 84f;
             var card = OpenModal("Відкрити проєкт", height);
@@ -623,13 +767,13 @@ namespace VRoom
 
             for (var i = 0; i < shown; i++)
             {
-                var project = items[items.Count - 1 - i];   // newest first
-                var row = MakeButton(card, "Project " + i, 48f, 130f + i * 84f, 664f, 72f, PanelHi, 24f, () => EnterApartment());
-                Label(row.transform, project.name, 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 28f, 8f, 600f, 56f);
+                var projectName = items[items.Count - 1 - i];   // newest first
+                var row = MakeButton(card, "Project " + i, 48f, 130f + i * 84f, 664f, 72f, PanelHi, 24f, () => { _startProjectName = projectName; _startBlank = false; EnterApartment(); });
+                Label(row.transform, projectName, 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 28f, 8f, 600f, 56f);
             }
 
             var y = 130f + Mathf.Max(1, shown) * 84f + 20f;
-            var skip = MakeButton(card, "Skip", 48f, y, 400f, 64f, Accent, 32f, () => EnterApartment());
+            var skip = MakeButton(card, "Skip", 48f, y, 400f, 64f, Accent, 32f, () => { _startProjectName = null; _startBlank = true; EnterApartment(); });
             Label(skip.transform, "Продовжити без проєкту", 24f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 400f, 48f);
             var cancel = MakeButton(card, "Cancel", 472f, y, 240f, 64f, PanelHi, 32f, CloseModal);
             Label(cancel.transform, "Закрити", 24f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 240f, 48f);
@@ -723,7 +867,7 @@ namespace VRoom
             var button = MakeButton(parent, name, x, y, w, h, Line, h * 0.5f, click);
             var inner = NewRect("Inner", button.transform);
             Place(inner, 2f, 2f, w - 4f, h - 4f);
-            Rounded(inner, Bg, h * 0.5f - 2f, false);
+            Rounded(inner, _light ? Panel : Bg, h * 0.5f - 2f, false);
             var text = Label(button.transform, label, 28f, TextC, FontStyles.Normal, TextAlignmentOptions.Center, 0f, (h - 44f) * 0.5f, w, 44f);
             if (icon != null)
             {
@@ -756,9 +900,10 @@ namespace VRoom
         // A small info card with an icon, a bold line and a muted one.
         private void Card(Transform parent, float x, float y, float w, float h, string icon, string title, string body, bool accentTitle)
         {
+            if (_light) SoftShadow(parent, x, y, w, h, 28f);
             var rect = NewRect("Card " + title, parent);
             Place(rect, x, y, w, h);
-            Rounded(rect, new Color(0.08f, 0.075f, 0.14f, 0.92f), 28f, false);
+            Rounded(rect, _light ? new Color(1f, 1f, 1f, 0.96f) : new Color(0.08f, 0.075f, 0.14f, 0.92f), 28f, false);
             var iconRect = NewRect("Icon", rect);
             Place(iconRect, 26f, h * 0.5f - 28f, 56f, 56f);
             var image = iconRect.gameObject.AddComponent<Image>();
@@ -767,28 +912,6 @@ namespace VRoom
             image.raycastTarget = false;
             Label(rect, title, 26f, accentTitle ? Accent : TextC, FontStyles.Bold, TextAlignmentOptions.Left, 104f, 18f, w - 130f, 36f);
             Label(rect, body, 20f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 104f, 56f, w - 130f, 50f);
-        }
-
-        // Draws a blinking bar at the end of the typed text while the field is focused.
-        private class FieldCaret : MonoBehaviour
-        {
-            public TMP_InputField Input;
-            public TMP_Text Text;
-            public RectTransform Bar, Area;
-
-            private void Update()
-            {
-                var show = Input != null && Input.isFocused && ((int)(Time.unscaledTime * 1.8f) % 2 == 0 || Input.text.Length > 0 && Time.unscaledTime - _typed < 0.5f);
-                if (Input != null && Input.text != _last) { _last = Input.text; _typed = Time.unscaledTime; }
-                Bar.gameObject.SetActive(show);
-                if (!show) return;
-                var textWidth = Input.text.Length == 0 ? 0f : Text.GetPreferredValues(Input.text).x;
-                var limit = Mathf.Max(0f, Area.rect.width - 4f);
-                Bar.anchoredPosition = new Vector2(Mathf.Min(textWidth + 2f, limit), 0f);
-            }
-
-            private string _last = "";
-            private float _typed;
         }
 
         private TMP_InputField Field(Transform parent, float x, float y, float w, float h, string hint, bool password)
@@ -814,19 +937,7 @@ namespace VRoom
             var input = rect.gameObject.AddComponent<TMP_InputField>();
             input.targetGraphic = image;
 
-            // our own blinking bar after the last letter: it always shows where the typing continues
-            var bar = NewRect("Caret", area);
-            bar.anchorMin = bar.anchorMax = new Vector2(0f, 0.5f);
-            bar.pivot = new Vector2(0f, 0.5f);
-            bar.sizeDelta = new Vector2(3f, h * 0.55f);
-            var barImage = bar.gameObject.AddComponent<Image>();
-            barImage.color = Color.white;
-            barImage.raycastTarget = false;
-            var caret = rect.gameObject.AddComponent<FieldCaret>();
-            caret.Input = input;
-            caret.Text = text;
-            caret.Bar = bar;
-            caret.Area = area;
+            FieldCaret.Attach(input, area, text, h * 0.55f, TextC);   // our own blinking bar after the last letter
             input.textViewport = area;
             input.textComponent = text;
             input.placeholder = placeholder;
@@ -834,11 +945,6 @@ namespace VRoom
             input.pointSize = 30f;
             input.lineType = TMP_InputField.LineType.SingleLine;
             input.contentType = password ? TMP_InputField.ContentType.Password : TMP_InputField.ContentType.Standard;
-            input.customCaretColor = true;
-            input.caretColor = new Color(1f, 1f, 1f, 0f);   // the built-in caret is hidden: FieldCaret draws the bar
-            input.caretWidth = 1;
-            input.caretBlinkRate = 0.9f;
-            input.onFocusSelectAll = false;     // the cursor appears where the field is clicked
             input.selectionColor = new Color(Accent.r, Accent.g, Accent.b, 0.4f);
             return input;
         }
@@ -854,9 +960,13 @@ namespace VRoom
             }
 
             var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
-            return texture.LoadImage(asset.bytes)
-                ? Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f), 100f)
-                : null;
+            if (!texture.LoadImage(asset.bytes))
+            {
+                return null;
+            }
+
+            if (resource == "vroom-logo") EditorShell.RemoveBlackBackground(texture);   // no black square round the logo
+            return Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f), 100f);
         }
 
         private static Sprite MakeRounded(int radius)

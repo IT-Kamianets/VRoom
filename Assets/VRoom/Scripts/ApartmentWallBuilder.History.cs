@@ -18,6 +18,8 @@ namespace VRoom
             public Vector2 origin;
             public float h0;
             public List<Inner> inner;
+            public List<RoomLabel> rooms;
+            public List<Piece> furniture;   // null while the furniture is still being restored: then it is left alone
         }
 
         readonly List<Snapshot> _undo = new List<Snapshot>();
@@ -25,7 +27,27 @@ namespace VRoom
 
         Snapshot Take()
         {
-            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner) };
+            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = FurnitureLoading ? null : CollectFurniture() };
+        }
+
+        // Adds a snapshot taken earlier (before a change that is only known to succeed now) to the undo history.
+        void PushSnapshot(Snapshot s)
+        {
+            _undo.Add(s);
+            if (_undo.Count > HistoryLimit) _undo.RemoveAt(0);
+            _redo.Clear();
+        }
+
+        static bool SameFurniture(List<Piece> a, List<Piece> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (a[i].url != b[i].url || Mathf.Abs(a[i].x - b[i].x) > 0.001f || Mathf.Abs(a[i].z - b[i].z) > 0.001f
+                    || Mathf.Abs(Mathf.DeltaAngle(a[i].angle, b[i].angle)) > 0.01f) return false;
+            }
+
+            return true;
         }
 
         void Restore(Snapshot s)
@@ -35,9 +57,17 @@ namespace VRoom
             _origin = s.origin;
             _h0 = s.h0;
             _inner = new List<Inner>(s.inner);
+            _roomLabels = new List<RoomLabel>(s.rooms ?? new List<RoomLabel>());
+            _roomMenu = -1;
             _selected = -1;
             _selInner = -1;
             _selOp = false;
+            // the furniture is put back only when it differs (pieces are downloaded again, so not on every wall undo)
+            if (s.furniture != null && !FurnitureLoading && !SameFurniture(s.furniture, CollectFurniture()))
+            {
+                ClearFurniture();
+                RestoreFurniture(s.furniture);
+            }
         }
 
         // Call this right before a change, so that the change can be undone.

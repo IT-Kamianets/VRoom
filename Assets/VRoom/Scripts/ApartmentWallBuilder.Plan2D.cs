@@ -189,7 +189,8 @@ namespace VRoom
             if (e.type == EventType.Repaint)
             {
                 DrawGrid(cam);
-                DrawInnerRepaint(cam, s);
+                DrawInnerRepaint(cam, s, overWindow);
+                DrawRoomsRepaint(cam, s, overWindow);
 
                 for (int i = 0; i < n; i++)
                 {
@@ -218,7 +219,7 @@ namespace VRoom
                 }
             }
 
-            bool consumed = HandleLabelEvents(cam, s, e, overWindow) || HandleOpeningEvents(cam, s, e, overWindow) || HandleInnerEvents(cam, s, e, overWindow);
+            bool consumed = HandleRoomEvents(cam, s, e, overWindow) || HandleLabelEvents(cam, s, e, overWindow) || HandleOpeningEvents(cam, s, e, overWindow) || HandleInnerEvents(cam, s, e, overWindow);
             if (_dragCorner >= 0)
             {
                 if (e.type == EventType.MouseDrag)

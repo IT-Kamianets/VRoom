@@ -93,6 +93,12 @@ namespace VRoom
             _font = font;
             _b.UseShell = true;
             _b.PointerOverUi = () => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            _b.TypingInField = () =>
+            {
+                var selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+                var input = selected != null ? selected.GetComponent<TMP_InputField>() : null;
+                return input != null && input.isFocused;
+            };
 
             _round = MakeRounded(24);
             var logoAsset = Resources.Load<TextAsset>("vroom-logo");
@@ -138,6 +144,23 @@ namespace VRoom
                 _lastVersion = _b.Version;
                 _updated = DateTime.Now;
                 RefreshAll();
+            }
+
+            // a closed contour opens the interior stage; a changed tool or selection rebuilds the walls panel
+            if (_b.Ready)
+            {
+                if (_b.Closed != _wasClosed)
+                {
+                    _wasClosed = _b.Closed;
+                    _outerEdit = false;
+                }
+
+                string stage = _b.ActiveTool + "|" + _b.SelectionSignature + "|" + InnerStage + "|" + _b.Closed;
+                if (stage != _stageSignature)
+                {
+                    _stageSignature = stage;
+                    if (_page == Page.EditWalls) BuildLeft();
+                }
             }
 
             if (_b.Message != _lastMessage)
@@ -354,7 +377,11 @@ namespace VRoom
             field.fontAsset = _font;
             field.pointSize = 26f;
             field.lineType = TMP_InputField.LineType.SingleLine;
-            field.caretColor = TextC;
+            field.customCaretColor = true;
+            field.caretColor = Color.white;
+            field.caretWidth = 3;            // a thick blinking cursor, easy to see
+            field.caretBlinkRate = 0.9f;
+            field.onFocusSelectAll = false;  // the cursor appears where the field is clicked, instead of selecting everything
             field.selectionColor = new Color(Accent.r, Accent.g, Accent.b, 0.35f);
             field.text = value;
             if (onChange != null) field.onValueChanged.AddListener(v => onChange(v));
@@ -876,7 +903,88 @@ namespace VRoom
             title.textWrappingMode = TextWrappingModes.NoWrap;
         }
 
+        // Two stages on the walls page: first the exterior contour (three inputs), and once it is closed the interior walls
+        // with doors and windows, drawn in the top view. "Зовнішні стіни" goes back to the first stage.
+        bool _outerEdit;
+        bool _wasClosed;
+        string _stageSignature = "";
+
+        bool InnerStage => _b.Ready && _b.Closed && !_outerEdit;
+
         void BuildRoom()
+        {
+            if (InnerStage) BuildInnerStage(); else BuildOuterStage();
+        }
+
+        static readonly string[] ToolNames = { "Вибір", "Стіна", "Двері", "Вікно" };
+
+        void ToolButton(Transform row, int tool)
+        {
+            bool on = _b.ActiveTool == tool;
+            Btn(row, ToolNames[tool], 52f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => { _b.UiSetTool(tool); BuildLeft(); }, 21f);
+        }
+
+        // Two small labelled fields side by side.
+        void FieldPair(string labelA, string valueA, Action<string> onA, string labelB, string valueB, Action<string> onB)
+        {
+            var labels = Row(_leftBody, 24f);
+            Text(labels, labelA, 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
+            Text(labels, labelB ?? "", 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
+            var fields = Row(_leftBody, 52f);
+            Field(fields, "", valueA, 52f, onA);
+            if (labelB != null) Field(fields, "", valueB, 52f, onB); else Spacer(fields, 0f);
+        }
+
+        void BuildInnerStage()
+        {
+            Title("Внутрішні стіни");
+            _roomStatus = Text(_leftBody, RoomHeadline(), 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 66f);
+
+            var r1 = Row(_leftBody, 52f);
+            ToolButton(r1, 0);
+            ToolButton(r1, 1);
+            var r2 = Row(_leftBody, 52f);
+            ToolButton(r2, 2);
+            ToolButton(r2, 3);
+
+            int tool = _b.ActiveTool;
+            if (tool == 2)
+            {
+                FieldPair("Ширина дверей, м", _b.GetPlace(0), v => _b.SetPlace(0, v), "Висота, м", _b.GetPlace(1), v => _b.SetPlace(1, v));
+            }
+            else if (tool == 3)
+            {
+                FieldPair("Ширина вікна, м", _b.GetPlace(2), v => _b.SetPlace(2, v), "Підвіконня, м", _b.GetPlace(3), v => _b.SetPlace(3, v));
+                FieldPair("Висота вікна, м", _b.GetPlace(4), v => _b.SetPlace(4, v), null, null, null);
+            }
+            else if (_b.SelectedKind == 3)
+            {
+                bool window = _b.SelectedOpeningIsWindow;
+                _b.OpeningFields(out var ow, out var opos, out var osill, out var oh);
+                Text(_leftBody, window ? "Вікно" : "Двері", 24f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 32f);
+                FieldPair("Ширина, м", ow, v => ow = v, "Від початку стіни, м", opos, v => opos = v);
+                if (window) FieldPair("Підвіконня, м", osill, v => osill = v, "Висота, м", oh, v => oh = v);
+                else FieldPair("Висота, м", oh, v => oh = v, null, null, null);
+                Btn(_leftBody, "Застосувати", 52f, Accent, Color.white, () => _b.UiApplyOpening(ow, opos, osill, oh), 22f);
+                Btn(_leftBody, window ? "Видалити вікно" : "Видалити двері", 46f, Panel, Bad, () => { _b.UiDeleteOpening(); BuildLeft(); }, 20f);
+            }
+            else if (_b.SelectedKind == 2)
+            {
+                _b.SelectedFields(out var length, out var height, out var thick);
+                Text(_leftBody, "Стіна №" + _b.SelectedNumber, 24f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 32f);
+                FieldPair("Довжина, м", length, v => length = v, "Висота, м", height, v => height = v);
+                FieldPair("Товщина, м", thick, v => thick = v, null, null, null);
+                Btn(_leftBody, "Застосувати", 52f, Accent, Color.white, () => _b.ApplySelectedFields(length, height, thick), 22f);
+                Btn(_leftBody, "Видалити стіну", 46f, Panel, Bad, () => { _b.DeleteSelectedAny(); BuildLeft(); }, 20f);
+            }
+
+            var r3 = Row(_leftBody, 50f);
+            Btn(r3, "Типове планування", 50f, PanelHi, TextC, () => { if (_b.Ready) _b.UiLoadLayout(); }, 17f);
+            Btn(r3, "Очистити", 50f, PanelHi, Bad, () => { if (_b.Ready) _b.UiClearInner(); }, 17f);
+            Btn(_leftBody, "← Зовнішні стіни", 46f, PanelHi, TextC, () => { _outerEdit = true; _b.UiSetTool(0); BuildLeft(); }, 19f);
+        }
+
+        void BuildOuterStage()
         {
             Title("Стіни");
             _roomStatus = Text(_leftBody, _b.Ready ? RoomHeadline() : "Спочатку відкрийте проєкт: вкладка «Проєкт».", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 56f);
@@ -896,18 +1004,35 @@ namespace VRoom
             Btn(r1, "Видалити останню", 56f, PanelHi, TextC, () => { if (_b.Ready) _b.UiDeleteLast(); }, 20f);
             var r2 = Row(_leftBody, 56f);
             Btn(r2, "Стерти все", 56f, PanelHi, Bad, () => { if (_b.Ready) _b.UiEraseAll(); }, 20f);
-            Btn(r2, "Внутрішні за планом", 56f, PanelHi, TextC, () => { if (_b.Ready) _b.UiLoadLayout(); }, 20f);
-            Btn(_leftBody, _b.DrawingInner ? "Малювати внутрішню стіну: увімк." : "Малювати внутрішню стіну", 56f, _b.DrawingInner ? AccentDim : PanelHi, _b.DrawingInner ? Accent : TextC, () =>
+            Btn(r2, "Типове планування", 56f, PanelHi, TextC, () => { if (_b.Ready) _b.UiLoadLayout(); }, 17f);
+            if (_b.Ready && _b.Closed)
             {
-                if (!_b.Ready) return;
-                _b.SetPlan(true);
-                _b.UiToggleDrawInner();
-                BuildLeft();
-            }, 20f);
+                Btn(_leftBody, "Далі: внутрішні стіни →", 64f, Accent, Color.white, () =>
+                {
+                    _outerEdit = false;
+                    _b.UiSetTool(0);
+                    BuildLeft();
+                }, 22f);
+            }
+            else
+            {
+                Text(_leftBody, "Замкніть контур, і можна будувати внутрішні стіни, двері та вікна.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            }
         }
 
         string RoomHeadline()
         {
+            if (InnerStage)
+            {
+                switch (_b.ActiveTool)
+                {
+                    case 1: return "Натисни, потягни й відпусти, щоб намалювати стіну. Esc: вийти.";
+                    case 2: return "Клацни на стіну, щоб поставити двері. Esc: вийти.";
+                    case 3: return "Клацни на стіну, щоб поставити вікно. Esc: вийти.";
+                    default: return "Клацни стіну, двері чи вікно, щоб змінити. Кінці стін можна тягнути. Delete: видалити.";
+                }
+            }
+
             return _b.Closed ? "Контур замкнено · " + _b.WallCount + " стін" : "Стіна №" + (_b.WallCount + 1) + " · додайте наступну";
         }
 

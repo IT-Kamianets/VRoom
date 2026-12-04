@@ -37,6 +37,7 @@ namespace VRoom
             _inner = new List<Inner>(s.inner);
             _selected = -1;
             _selInner = -1;
+            _selOp = false;
         }
 
         // Call this right before a change, so that the change can be undone.

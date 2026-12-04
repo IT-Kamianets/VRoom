@@ -19,7 +19,7 @@ namespace VRoom
         [SerializeField] Color wallColor = new Color(0.97f, 0.94f, 0.88f);
         [SerializeField] float closeTolerance = 0.15f;
 
-        [System.Serializable] struct Wall { public float width, height, angle; }
+        [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
         [System.Serializable] class Project { public string name; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); }
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
@@ -197,6 +197,7 @@ namespace VRoom
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels
             ModesGUI();               // mouse and keys of god mode and walking
             HistoryKeys();            // Ctrl+Z and Ctrl+Y
+            OpeningKeys();            // Escape leaves the tool, Delete removes the selected door or window
             if (UseShell) return;     // the editor screen (EditorShell) replaces this window and the side bar
             float s = Screen.height / 900f;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
@@ -369,9 +370,10 @@ namespace VRoom
         {
             Version++;
             if (!Dragging) Save();   // while a corner is being dragged, save once when the mouse is released
+            BeginFittings();
             BuildInner();
             if (_wall != null) Destroy(_wall);
-            if (_walls.Count == 0) { if (_floor != null) Destroy(_floor); return; }
+            if (_walls.Count == 0) { if (_floor != null) Destroy(_floor); BuildFittings(); return; }
 
             _wall = new GameObject("ExteriorWalls", typeof(MeshFilter), typeof(MeshRenderer));
             _wall.transform.SetParent(transform, false);
@@ -383,6 +385,7 @@ namespace VRoom
             _wall.GetComponent<MeshRenderer>().sharedMaterial = mat;
             TwoSided(mat);
             UpdateFloorAndCollider(pts, wallMesh);
+            BuildFittings();
             DestroyNetworks();
             ApplyLayerView();
             if (Dragging) return;   // the camera stays still while dragging
@@ -499,77 +502,25 @@ namespace VRoom
             }
         }
 
-        static Mesh BuildMesh(List<Vector2> pts, List<Wall> walls, bool closed, float t)
+        // Every wall is its own set of boxes along its centre line, each end pushed out by half the thickness, so neighbouring
+        // walls overlap at the corners. (Mitred corners twisted into holes and spikes at the short jogs of the balconies.)
+        // Doors and windows are cut out of a wall by building it around them.
+        Mesh BuildMesh(List<Vector2> pts, List<Wall> walls, bool closed, float t)
         {
             int n = walls.Count;
             float half = t * 0.5f;
-
-            var dirs = new Vector2[n];
-            for (int i = 0; i < n; i++) dirs[i] = (pts[i + 1] - pts[i]).normalized;
-            Vector2 Normal(Vector2 d) => new Vector2(-d.y, d.x); // left = inside of the counter-clockwise contour
-
-            // Offset points at corner j; corners 0 and n coincide when the contour is closed.
-            var left = new Vector2[n + 1];
-            var right = new Vector2[n + 1];
-            for (int j = 0; j <= n; j++)
-            {
-                bool hasPrev = j > 0 || closed, hasNext = j < n || closed;
-                Vector2 da = dirs[j > 0 ? j - 1 : n - 1], db = dirs[j < n ? j : 0];
-                Vector2 p = pts[j];
-                if (hasPrev && hasNext)
-                {
-                    Vector2 na = Normal(da), nb = Normal(db);
-                    var m = (na + nb).normalized;
-                    float k = half / Mathf.Max(0.2f, Vector2.Dot(m, na));
-                    left[j] = p + m * k;
-                    right[j] = p - m * k;
-                }
-                else
-                {
-                    var nrm = Normal(hasNext ? db : da);
-                    left[j] = p + nrm * half;
-                    right[j] = p - nrm * half;
-                }
-            }
-
-            var verts = new List<Vector3>();
-            var tris = new List<int>();
-            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
-            {
-                int i = verts.Count;
-                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-                tris.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
-            }
-            Vector3 V(Vector2 p, float y) => new Vector3(p.x, y, p.y);
-
-            // Every wall is its own box along its centre line, each end pushed out by half the thickness, so neighbouring
-            // walls overlap at the corners. (Mitred corners twisted into holes and spikes at the short jogs of the balconies.)
+            var solid = new MeshBox();
             for (int i = 0; i < n; i++)
             {
-                float h = walls[i].height;
                 var a = pts[i];
                 var b = pts[i + 1];
+                float len = Vector2.Distance(a, b);
                 var dir = (b - a).normalized;
                 if (dir.sqrMagnitude < 1e-6f) continue;
-                a -= dir * half;
-                b += dir * half;
-                var side = Normal(dir) * half;
-                Vector2[] c = { a + side, b + side, b - side, a - side };
-                Quad(V(c[0], h), V(c[1], h), V(c[2], h), V(c[3], h));
-                for (int k = 0; k < 4; k++)
-                {
-                    var p = c[k];
-                    var q = c[(k + 1) % 4];
-                    Quad(V(p, 0), V(q, 0), V(q, h), V(p, h));
-                }
+                WallBoxes(solid, a, dir, -half, len + half, half, walls[i].height, walls[i].openings);
             }
 
-            var mesh = new Mesh { name = "ExteriorWalls" };
-            mesh.SetVertices(verts);
-            mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-            return mesh;
+            return solid.ToMesh("ExteriorWalls");
         }
     }
 }

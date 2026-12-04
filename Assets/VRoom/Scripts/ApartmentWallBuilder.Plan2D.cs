@@ -36,6 +36,9 @@ namespace VRoom
             _selected = -1;
             _drawInner = false;
             _drawStart = null;
+            _openTool = 0;
+            _selOp = false;
+            _editKind = 0;
             if (_plan2D)
             {
                 if (_camMode == CamMode.Walk && _walker != null) { Destroy(_walker); _walker = null; _controller = null; }
@@ -198,11 +201,13 @@ namespace VRoom
                     var wdir = (pts[i + 1] - pts[i]);
                     var outward = wdir.sqrMagnitude < 1e-6f ? Vector2.zero : new Vector2(wdir.y, wdir.x).normalized * 36f * s;
                     var mid = (a + b) * 0.5f + outward;
-                    var lr = new Rect(mid.x - 50f * s, mid.y - 17f * s, 100f * s, 34f * s);
+                    var lr = ExteriorLabel(cam, pts, i, s);
                     Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.85f));
                     GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : Color.white;
                     GUI.Label(lr, wdir.magnitude.ToString("0.00", CultureInfo.InvariantCulture) + " м", _planLabel);
                 }
+
+                DrawOpeningsRepaint(cam, s, e, overWindow);
 
                 for (int j = 0; j < corners; j++)
                 {
@@ -213,7 +218,7 @@ namespace VRoom
                 }
             }
 
-            bool consumed = HandleInnerEvents(cam, s, e, overWindow);
+            bool consumed = HandleLabelEvents(cam, s, e, overWindow) || HandleOpeningEvents(cam, s, e, overWindow) || HandleInnerEvents(cam, s, e, overWindow);
             if (_dragCorner >= 0)
             {
                 if (e.type == EventType.MouseDrag)
@@ -263,6 +268,7 @@ namespace VRoom
                 }
             }
 
+            DrawLabelEditor(cam, s, e);
             GUI.color = savedColor;
             GUI.matrix = savedMatrix;
         }
@@ -307,6 +313,7 @@ namespace VRoom
 
         void FillSelected()
         {
+            _selOp = false;
             if (_selected < 0 || _selected >= _walls.Count) { _selected = -1; return; }
             var wall = _walls[_selected];
             _selW = wall.width.ToString("0.00", CultureInfo.InvariantCulture);
@@ -325,7 +332,7 @@ namespace VRoom
             }
 
             PushUndo();
-            _walls[_selected] = new Wall { width = w, height = h, angle = a };
+            _walls[_selected] = new Wall { width = w, height = h, angle = a, openings = _walls[_selected].openings };
             _error = false;
             _message = "Стіну №" + (_selected + 1) + " змінено.";
             if (_closed)

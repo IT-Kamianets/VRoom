@@ -97,7 +97,7 @@ namespace VRoom
         // ---------------------------------------------------------------- the selected wall (properties panel)
 
         /// <summary>0 = nothing selected, 1 = an exterior wall, 2 = an interior wall.</summary>
-        public int SelectedKind => _selInner >= 0 && _selInner < _inner.Count ? 2 : (_selected >= 0 && _selected < _walls.Count ? 1 : 0);
+        public int SelectedKind => _selOp ? 3 : _selInner >= 0 && _selInner < _inner.Count ? 2 : (_selected >= 0 && _selected < _walls.Count ? 1 : 0);
         public int SelectedNumber => SelectedKind == 2 ? _selInner + 1 : _selected + 1;
 
         public void SelectedFields(out string a, out string b, out string c)
@@ -141,6 +141,7 @@ namespace VRoom
         {
             bool technical = LayerView == 1, empty = LayerView == 2;
             if (_floor != null) _floor.SetActive(LayerView == 0);
+            ShowFittings(!empty);
             if (_innerObject != null)
             {
                 _innerObject.SetActive(!empty);

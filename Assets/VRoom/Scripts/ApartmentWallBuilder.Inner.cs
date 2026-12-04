@@ -11,7 +11,7 @@ namespace VRoom
     /// </summary>
     public partial class ApartmentWallBuilder
     {
-        [System.Serializable] struct Inner { public float x1, z1, x2, z2, height, thickness; }
+        [System.Serializable] struct Inner { public float x1, z1, x2, z2, height, thickness; public Opening[] openings; }
 
         const float InnerHeight = 2.7f;
         const float InnerThickness = 0.15f;
@@ -124,43 +124,19 @@ namespace VRoom
             _innerObject = null;
             if (_inner.Count == 0) return;
 
-            var verts = new List<Vector3>();
-            var tris = new List<int>();
-
-            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
-            {
-                int i = verts.Count;
-                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-                tris.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
-            }
-
+            var solid = new MeshBox();
             foreach (var w in _inner)
             {
-                InnerEnds(w, out var a, out var b);
-                var dir = (b - a).normalized;
+                var rawA = new Vector2(w.x1, w.z1);
+                var dir = (new Vector2(w.x2, w.z2) - rawA).normalized;
                 if (dir.sqrMagnitude < 1e-6f) continue;
+                InnerEnds(w, out var a, out var b);
                 float half = w.thickness * 0.5f;
-                a -= dir * half;               // the ends overlap what they meet
-                b += dir * half;
-                var left = new Vector2(-dir.y, dir.x) * half;
-                Vector2[] c = { a + left, b + left, b - left, a - left };
-                float h = w.height;
-                Vector3 Low(Vector2 p) => new Vector3(p.x, 0f, p.y);
-                Vector3 High(Vector2 p) => new Vector3(p.x, h, p.y);
-                Quad(High(c[0]), High(c[1]), High(c[2]), High(c[3]));
-                for (int k = 0; k < 4; k++)
-                {
-                    var p = c[k];
-                    var q = c[(k + 1) % 4];
-                    Quad(Low(p), Low(q), High(q), High(p));
-                }
+                // the ends overlap what they meet; the openings are measured from the wall's own start
+                WallBoxes(solid, rawA, dir, Vector2.Dot(a - rawA, dir) - half, Vector2.Dot(b - rawA, dir) + half, half, w.height, w.openings);
             }
 
-            var mesh = new Mesh { name = "InteriorWalls" };
-            mesh.SetVertices(verts);
-            mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
+            var mesh = solid.ToMesh("InteriorWalls");
 
             _innerObject = new GameObject("InteriorWalls", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider));
             _innerObject.transform.SetParent(transform, false);
@@ -197,7 +173,7 @@ namespace VRoom
                 var dir = new Vector2(w.x2 - w.x1, w.z2 - w.z1);
                 var mid = (a + b) * 0.5f;
                 if (dir.sqrMagnitude > 1e-6f) mid += new Vector2(dir.y, dir.x).normalized * 24f * s;
-                var lr = new Rect(mid.x - 44f * s, mid.y - 14f * s, 88f * s, 28f * s);
+                var lr = InnerLabel(cam, i, s);
                 Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.8f));
                 GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : new Color(0.85f, 0.88f, 1f);
                 GUI.Label(lr, dir.magnitude.ToString("0.00", CultureInfo.InvariantCulture), _planLabel);
@@ -339,6 +315,7 @@ namespace VRoom
 
         void FillSelectedInner()
         {
+            _selOp = false;
             if (_selInner < 0 || _selInner >= _inner.Count) { _selInner = -1; return; }
             var w = _inner[_selInner];
             _inLen = new Vector2(w.x2 - w.x1, w.z2 - w.z1).magnitude.ToString("0.00", CultureInfo.InvariantCulture);
@@ -361,7 +338,7 @@ namespace VRoom
             var a = new Vector2(w.x1, w.z1);
             var dir = (new Vector2(w.x2, w.z2) - a).normalized;
             var b = a + dir * len;
-            _inner[_selInner] = new Inner { x1 = a.x, z1 = a.y, x2 = b.x, z2 = b.y, height = h, thickness = t };
+            _inner[_selInner] = new Inner { x1 = a.x, z1 = a.y, x2 = b.x, z2 = b.y, height = h, thickness = t, openings = FitOpenings(w.openings, len) };
             _error = false;
             _message = "Стіну змінено.";
             Rebuild();

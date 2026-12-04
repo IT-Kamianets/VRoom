@@ -337,8 +337,21 @@ namespace VRoom
             var contour = Points();
             for (int pass = 0; pass < 4; pass++)
             {
-                for (int i = 0; i + 1 < contour.Count; i++) pos = PushOut(pos, contour[i], contour[i + 1], body + exteriorHalf);
-                foreach (var w in _inner) { InnerEnds(w, out var ia, out var ib); pos = PushOut(pos, ia, ib, body + w.thickness * 0.5f); }
+                for (int i = 0; i + 1 < contour.Count && i < _walls.Count; i++)
+                {
+                    var dir = (contour[i + 1] - contour[i]).normalized;
+                    if (dir.sqrMagnitude < 1e-6f) continue;
+                    pos = PushOutOfWall(pos, contour[i], dir, 0f, Vector2.Distance(contour[i], contour[i + 1]), body + exteriorHalf, _walls[i].openings);
+                }
+
+                foreach (var w in _inner)
+                {
+                    var rawA = new Vector2(w.x1, w.z1);
+                    var dir = (new Vector2(w.x2, w.z2) - rawA).normalized;
+                    if (dir.sqrMagnitude < 1e-6f) continue;
+                    InnerEnds(w, out var ia, out var ib);
+                    pos = PushOutOfWall(pos, rawA, dir, Vector2.Dot(ia - rawA, dir), Vector2.Dot(ib - rawA, dir), body + w.thickness * 0.5f, w.openings);
+                }
             }
 
             return pos;

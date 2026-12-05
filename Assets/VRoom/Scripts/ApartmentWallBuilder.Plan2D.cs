@@ -38,6 +38,7 @@ namespace VRoom
             _drawStart = null;
             _openTool = 0;
             _selOp = false;
+            CommitRoomEdit();
             _editKind = 0;
             if (_plan2D)
             {
@@ -202,6 +203,7 @@ namespace VRoom
                     var wdir = (pts[i + 1] - pts[i]);
                     var outward = wdir.sqrMagnitude < 1e-6f ? Vector2.zero : new Vector2(wdir.y, wdir.x).normalized * 36f * s;
                     var mid = (a + b) * 0.5f + outward;
+                    if (!SizeShown(wdir.magnitude, sel)) continue;
                     var lr = ExteriorLabel(cam, pts, i, s);
                     Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.85f));
                     GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : Color.white;
@@ -209,8 +211,10 @@ namespace VRoom
                 }
 
                 DrawOpeningsRepaint(cam, s, e, overWindow);
+                DrawGuideRepaint(cam, s);
+                DrawRulerRepaint(cam, s, overWindow);
 
-                for (int j = 0; j < corners; j++)
+                for (int j = 0; OuterEditable && j < corners; j++)
                 {
                     var p = WorldToGui(cam, pts[j]);
                     bool active = j == _dragCorner;
@@ -240,7 +244,7 @@ namespace VRoom
             else if (!consumed && !overWindow && e.type == EventType.MouseDown && e.button == 0)
             {
                 int corner = -1;
-                for (int j = 0; j < corners; j++)
+                for (int j = 0; OuterEditable && j < corners; j++)
                 {
                     if (Vector2.Distance(WorldToGui(cam, pts[j]), e.mousePosition) <= PickRadius * s) { corner = j; break; }
                 }
@@ -251,6 +255,13 @@ namespace VRoom
                     _selInner = -1;
                     _dragCorner = corner;
                     e.Use();
+                }
+                else if (!OuterEditable)
+                {
+                    // a click on empty space drops the selection of this step
+                    _selected = -1;
+                    _selInner = -1;
+                    _selOp = false;
                 }
                 else
                 {
@@ -270,6 +281,7 @@ namespace VRoom
             }
 
             DrawLabelEditor(cam, s, e);
+            DrawRoomEditor(cam, s, e);
             GUI.color = savedColor;
             GUI.matrix = savedMatrix;
         }

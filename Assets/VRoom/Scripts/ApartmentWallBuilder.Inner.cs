@@ -28,48 +28,90 @@ namespace VRoom
 
         bool Dragging => _dragCorner >= 0 || _dragInnerIndex >= 0;
 
-        // ---------------------------------------------------------------- the layout from the apartment plan
+        // ---------------------------------------------------------------- the ready apartment from the plan
 
-        // Walls between the rooms of the 3A apartment: x1, z1, x2, z2, thickness (centre lines, metres, the coordinates
-        // of the exterior contour). Measured from the plan picture pixel by pixel: the thick dark walls are 0.2-0.35 m,
-        // the thin partitions 0.1 m, and the gaps in them are the doorways.
-        static readonly float[][] PlanLayout =
+        // The 3A apartment by the sizes written on its plan (metres; wall centre lines, from the bottom left corner).
+        // The clear sizes of the rooms come out as on the plan: living room 4.79 x 3.90, bedrooms 5.01 and 3.52 x 3.22,
+        // kitchen 2.55 x 4.43, bathroom 1.74 x 2.48, hall 2.61 wide, balconies 1.68 x 3.31 and 3.16 x 1.38.
+        // Exterior contour, counter-clockwise: width, height (1.1 = balcony parapet), corner angle at the end.
+        static readonly float[][] FlatContour =
         {
-            // bedrooms
-            new[] { 6.25f, 4.20f, 6.25f, 8.10f, 0.10f },    // partition between the two bedrooms
-            new[] { 9.95f, 3.95f, 9.95f, 8.10f, 0.10f },    // east wall of bedroom 2 (towards the kitchen)
-            new[] { 1.15f, 4.20f, 5.20f, 4.20f, 0.10f },    // south wall of bedroom 1
-            new[] { 6.15f, 4.20f, 8.35f, 4.20f, 0.10f },    // south wall of bedroom 2 (door 5.20 - 6.15 and 8.35 - 9.30)
-            new[] { 9.30f, 4.20f, 9.95f, 4.20f, 0.10f },
-            new[] { 0.95f, 6.70f, 0.95f, 8.10f, 0.30f },    // bedroom 1 / left balcony (thick part; glazing below)
-            new[] { 10.15f, 6.70f, 10.15f, 8.10f, 0.30f },  // bedroom 2 / right balcony
-            // kitchen and balcony
-            new[] { 11.75f, 6.95f, 12.75f, 6.95f, 0.30f },  // kitchen / balcony (door 10.15 - 11.75)
-            // bathroom
-            new[] { 5.25f, 0.00f, 5.25f, 2.75f, 0.10f },    // west wall
-            new[] { 5.25f, 2.75f, 5.55f, 2.75f, 0.10f },    // north wall, door 5.55 - 6.40
-            new[] { 6.40f, 2.75f, 7.15f, 2.75f, 0.10f },
-            new[] { 7.15f, 0.00f, 7.15f, 2.75f, 0.20f },    // east wall
-            new[] { 7.15f, 2.75f, 8.30f, 2.75f, 0.10f },    // the hall's north partition
-            // kitchen / small bathroom (WC)
-            new[] { 9.95f, 1.80f, 12.75f, 1.80f, 0.20f },   // wall between the kitchen and the WC
-            new[] { 9.95f, 1.60f, 9.95f, 2.00f, 0.20f },    // hall / WC, door 0.60 - 1.60
-            new[] { 9.95f, 0.00f, 9.95f, 0.60f, 0.20f },
+            new[] { 12.46f, 2.7f, 90f }, new[] { 6.43f, 2.7f, 270f }, new[] { 0.40f, 1.1f, 90f }, new[] { 1.68f, 1.1f, 90f },
+            new[] { 3.46f, 1.1f, 90f }, new[] { 0.57f, 1.1f, 270f }, new[] { 8.52f, 2.7f, 180f }, new[] { 1.98f, 1.1f, 90f },
+            new[] { 3.61f, 1.1f, 90f }, new[] { 1.10f, 1.1f, 270f }, new[] { 3.93f, 2.7f, 90f },
         };
 
+        // Interior walls, whole (doors are cut into them below): x1, z1, x2, z2, thickness.
+        static readonly float[][] FlatWalls =
+        {
+            new[] { 0.00f, 4.11f, 9.71f, 4.11f, 0.12f },    // 0: under the bedrooms
+            new[] { 0.88f, 4.11f, 0.88f, 7.54f, 0.30f },    // 1: bedroom / left balcony
+            new[] { 6.09f, 4.11f, 6.09f, 7.54f, 0.10f },    // 2: between the bedrooms
+            new[] { 9.71f, 4.11f, 9.71f, 7.54f, 0.10f },    // 3: bedroom / kitchen
+            new[] { 9.71f, 6.43f, 12.46f, 6.43f, 0.30f },   // 4: kitchen / right balcony
+            new[] { 4.99f, 0.00f, 4.99f, 4.11f, 0.10f },    // 5: living room / bathroom and hall
+            new[] { 6.87f, 0.00f, 6.87f, 2.68f, 0.17f },    // 6: bathroom / hall
+            new[] { 4.99f, 2.68f, 6.87f, 2.68f, 0.10f },    // 7: top of the bathroom
+            new[] { 9.66f, 0.00f, 9.66f, 4.11f, 0.20f },    // 8: hall / WC and kitchen
+            new[] { 9.66f, 1.75f, 12.46f, 1.75f, 0.20f },   // 9: WC / kitchen
+        };
+
+        // Doors and windows: wall kind (1 exterior, 2 interior), wall index, centre from the wall's start, width, window (1) or door (0).
+        static readonly float[][] FlatOpenings =
+        {
+            new[] { 1f, 0f, 8.60f, 0.90f, 0f },     // entrance
+            new[] { 2f, 5f, 3.40f, 0.90f, 0f },     // living room
+            new[] { 2f, 7f, 0.70f, 0.80f, 0f },     // bathroom
+            new[] { 2f, 0f, 5.50f, 0.90f, 0f },     // left bedroom
+            new[] { 2f, 0f, 8.65f, 0.90f, 0f },     // right bedroom
+            new[] { 2f, 8f, 0.90f, 0.70f, 0f },     // WC
+            new[] { 2f, 8f, 2.95f, 1.20f, 0f },     // kitchen
+            new[] { 2f, 1f, 1.55f, 0.80f, 0f },     // left balcony
+            new[] { 2f, 4f, 0.50f, 0.75f, 0f },     // right balcony
+            new[] { 1f, 10f, 1.65f, 1.20f, 1f },    // living room window
+            new[] { 1f, 6f, 6.80f, 1.30f, 1f },     // left bedroom window
+            new[] { 1f, 6f, 1.10f, 1.80f, 1f },     // right bedroom window
+            new[] { 1f, 1f, 4.60f, 1.20f, 1f },     // kitchen window
+            new[] { 2f, 1f, 0.65f, 0.90f, 1f },     // window to the left balcony
+            new[] { 2f, 4f, 1.30f, 0.70f, 1f },     // window to the right balcony
+        };
+
+        static readonly (float x, float z, string name)[] FlatRooms =
+        {
+            (2.5f, 2.0f, "Вітальня"), (3.5f, 5.8f, "Спальня"), (7.9f, 5.8f, "Спальня"), (5.9f, 1.3f, "Ванна"), (8.2f, 1.4f, "Коридор"),
+            (11.0f, 0.9f, "Санвузол"), (11.0f, 4.0f, "Кухня"), (-0.1f, 5.8f, "Балкон"), (11.4f, 7.3f, "Балкон"),
+        };
+
+        // The whole apartment at once: contour, interior walls, doors, windows and room names.
         void LoadPlanLayout()
         {
             PushUndo();
+            _walls = new List<Wall>();
+            foreach (var w in FlatContour) _walls.Add(new Wall { width = w[0], height = w[1], angle = w[2] });
+            _closed = true;
+            _origin = Vector2.zero;
+            _h0 = 0f;
             _inner = new List<Inner>();
-            foreach (var w in PlanLayout)
+            foreach (var w in FlatWalls) _inner.Add(new Inner { x1 = w[0], z1 = w[1], x2 = w[2], z2 = w[3], height = InnerHeight, thickness = w[4] });
+            foreach (var o in FlatOpenings)
             {
-                _inner.Add(new Inner { x1 = w[0], z1 = w[1], x2 = w[2], z2 = w[3], height = InnerHeight, thickness = w[4] });
+                int kind = (int)o[0], wall = (int)o[1];
+                bool window = o[4] > 0.5f;
+                var ops = new List<Opening>(OpsOf(kind, wall));
+                ops.Add(new Opening { pos = o[2], width = o[3], sill = window ? WindowSill : 0f, height = window ? WindowHeight : DoorHeight, window = window });
+                SetOps(kind, wall, ops.ToArray());
             }
 
+            _roomLabels = new List<RoomLabel>();
+            foreach (var r in FlatRooms) _roomLabels.Add(new RoomLabel { x = r.x, z = r.z, name = r.name });
+            _selected = -1;
             _selInner = -1;
+            _selOp = false;
+            _roomEdit = -1;
             _error = false;
-            _message = "Внутрішні стіни за планом додано (" + _inner.Count + "). Їх можна змінити в 2D плані.";
+            _message = "Квартиру 3А побудовано: стіни, двері, вікна й назви кімнат.";
             Rebuild();
+            if (_plan2D) FramePlan(Points());
         }
 
         void ClearInner()
@@ -173,6 +215,7 @@ namespace VRoom
                 var dir = new Vector2(w.x2 - w.x1, w.z2 - w.z1);
                 var mid = (a + b) * 0.5f;
                 if (dir.sqrMagnitude > 1e-6f) mid += new Vector2(dir.y, dir.x).normalized * 24f * s;
+                if (!InnerEditable || !SizeShown(dir.magnitude, sel)) continue;   // other steps only show the walls
                 var lr = InnerLabel(cam, i, s);
                 Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.8f));
                 GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : new Color(0.85f, 0.88f, 1f);
@@ -189,18 +232,14 @@ namespace VRoom
             if (_drawStart.HasValue)
             {
                 Line(WorldToGui(cam, _drawStart.Value), WorldToGui(cam, _drawEnd), 4f * s, new Color(1f, 1f, 1f, 0.85f));
-                var d = _drawEnd - _drawStart.Value;
-                var mid = (WorldToGui(cam, _drawStart.Value) + WorldToGui(cam, _drawEnd)) * 0.5f;
-                var lr = new Rect(mid.x - 44f * s, mid.y - 14f * s - 28f * s, 88f * s, 28f * s);
-                Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.8f));
-                GUI.color = Color.white;
-                GUI.Label(lr, d.magnitude.ToString("0.00", CultureInfo.InvariantCulture), _planLabel);
             }
         }
 
         // Returns true when the event was used by interior walls (drawing, dragging an end, selecting a wall).
         bool HandleInnerEvents(Camera cam, float s, Event e, bool overWindow)
         {
+            if (!InnerEditable) return false;
+            if (Guiding) _drawInner = true;   // with help on, the mouse always draws
             if (_dragInnerIndex >= 0)
             {
                 if (e.type == EventType.MouseDrag)
@@ -232,14 +271,17 @@ namespace VRoom
                     var start = _drawStart.Value;
                     var end = _drawEnd;
                     _drawStart = null;
-                    if (Vector2.Distance(start, end) >= 0.2f)
+                    if (Guiding)
+                    {
+                        if (Vector2.Distance(start, end) >= 0.2f) GuideDrop(start, end);
+                    }
+                    else if (Vector2.Distance(start, end) >= 0.2f)
                     {
                         PushUndo();
                         _inner.Add(new Inner { x1 = start.x, z1 = start.y, x2 = end.x, z2 = end.y, height = InnerHeight, thickness = InnerThickness });
                         _selInner = _inner.Count - 1;
                         _selected = -1;
                         FillSelectedInner();
-                        _roomWatch = true;   // a closed room asks for its name
                         _message = "Стіну додано: " + Vector2.Distance(start, end).ToString("0.00", CultureInfo.InvariantCulture) + " м.";
                         _error = false;
                         Rebuild();

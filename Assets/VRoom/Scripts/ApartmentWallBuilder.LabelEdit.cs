@@ -103,21 +103,36 @@ namespace VRoom
 
             if (overWindow || _dragCorner >= 0 || _dragInnerIndex >= 0 || _drawStart.HasValue || _openTool > 0 || _drawInner) return false;
 
-            for (int i = 0; i < _inner.Count; i++)
+            for (int i = 0; InnerEditable && i < _inner.Count; i++)
             {
-                if (InnerLabel(cam, i, s).Contains(e.mousePosition)) { StartLabelEdit(2, i); e.Use(); return true; }
+                if (SizeShown(WallLength(2, i), i == _selInner) && InnerLabel(cam, i, s).Contains(e.mousePosition)) { StartLabelEdit(2, i); e.Use(); return true; }
             }
 
             var pts = Points();
-            for (int i = 0; i < _walls.Count && i + 1 < pts.Count; i++)
+            for (int i = 0; OuterEditable && i < _walls.Count && i + 1 < pts.Count; i++)
             {
-                if (ExteriorLabel(cam, pts, i, s).Contains(e.mousePosition)) { StartLabelEdit(1, i); e.Use(); return true; }
+                if (SizeShown(WallLength(1, i), i == _selected) && ExteriorLabel(cam, pts, i, s).Contains(e.mousePosition)) { StartLabelEdit(1, i); e.Use(); return true; }
             }
 
             return false;
         }
 
         // ---------------------------------------------------------------- the text box
+
+        // The look of the boxes typed into on the plan (lengths of walls, names of rooms).
+        void PrepareEditStyle(float s)
+        {
+            if (_editStyle == null)
+            {
+                _editStyle = new GUIStyle(GUI.skin.textField) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+                _editStyle.normal.background = _editStyle.focused.background = _editStyle.hover.background = _editStyle.active.background = _px;
+            }
+
+            _editStyle.fontSize = Mathf.RoundToInt(18f * s);
+            _editStyle.normal.textColor = _editStyle.focused.textColor = _editStyle.hover.textColor = _editStyle.active.textColor = Color.black;
+            GUI.skin.settings.cursorColor = new Color(0.35f, 0.15f, 0.85f);
+            GUI.skin.settings.cursorFlashSpeed = 1.6f;
+        }
 
         void DrawLabelEditor(Camera cam, float s, Event e)
         {
@@ -130,16 +145,7 @@ namespace VRoom
                 if (e.keyCode == KeyCode.Escape) { _editKind = 0; e.Use(); GUIUtility.keyboardControl = 0; return; }
             }
 
-            if (_editStyle == null)
-            {
-                _editStyle = new GUIStyle(GUI.skin.textField) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
-                _editStyle.normal.background = _editStyle.focused.background = _editStyle.hover.background = _editStyle.active.background = _px;
-            }
-
-            _editStyle.fontSize = Mathf.RoundToInt(18f * s);
-            _editStyle.normal.textColor = _editStyle.focused.textColor = _editStyle.hover.textColor = _editStyle.active.textColor = Color.black;
-            GUI.skin.settings.cursorColor = new Color(0.35f, 0.15f, 0.85f);
-            GUI.skin.settings.cursorFlashSpeed = 1.6f;
+            PrepareEditStyle(s);
 
             var border = new Rect(rect.x - 3f * s, rect.y - 3f * s, rect.width + 6f * s, rect.height + 6f * s);
             Box(border, new Color(0.58f, 0.40f, 0.96f));

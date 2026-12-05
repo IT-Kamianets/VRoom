@@ -196,8 +196,6 @@ namespace VRoom
             _toolbarButtons.Clear();
             _confirmDialog = _quitDialog = null;
             _furnMenu = null;
-            _roomWindow = null;
-            _roomWindowSignature = "";
             _furnMenuSignature = "";
             _b.HideGuiOverlay = false;
             // nothing but the colours changes: the side panel, the page and the open menu stay as they were
@@ -233,18 +231,11 @@ namespace VRoom
             }
 
             UpdateFurnitureMenu();
-            UpdateRoomMenu();
 
-            // a closed contour opens the interior stage; a changed tool or selection rebuilds the walls panel
             if (_b.Ready)
             {
-                if (_b.Closed != _wasClosed)
-                {
-                    _wasClosed = _b.Closed;
-                    _outerEdit = false;
-                }
-
-                string stage = _b.ActiveTool + "|" + _b.SelectionSignature + "|" + InnerStage + "|" + _b.Closed + "|" + _b.RoomSignature;
+                SyncStep();
+                string stage = WallsSignature();
                 if (stage != _stageSignature)
                 {
                     _stageSignature = stage;
@@ -261,8 +252,6 @@ namespace VRoom
                     _toast.color = _b.MessageIsError ? Bad : Good;
                     _toastUntil = Time.unscaledTime + 6f;
                 }
-
-                if (_roomStatus != null) _roomStatus.text = _lastMessage;
             }
 
             // the right panel is rebuilt at most a few times a second (corners may be dragged at 60 fps)
@@ -389,7 +378,9 @@ namespace VRoom
             layout.childControlHeight = true;
             layout.childForceExpandWidth = true;
             layout.childForceExpandHeight = true;
-            go.GetComponent<LayoutElement>().preferredHeight = height;
+            var element = go.GetComponent<LayoutElement>();
+            element.preferredHeight = height;
+            element.flexibleHeight = 0f;   // a row keeps its height instead of stretching over the free space
             return go.GetComponent<RectTransform>();
         }
 
@@ -793,52 +784,6 @@ namespace VRoom
             Btn(body, "Закрити", 46f, PanelHi, Muted, () => _b.CloseFurnitureMenu(), 18f);
         }
 
-        // ---------------------------------------------------------------- the naming window of a room
-
-        static readonly string[] RoomPresets = { "Кухня", "Спальня", "Вітальня", "Дитяча", "Ванна", "Санвузол", "Коридор", "Передпокій", "Балкон", "Кабінет", "Гардероб", "Їдальня" };
-        GameObject _roomWindow;
-        string _roomWindowSignature = "";
-        string _roomCustom = "";
-
-        void UpdateRoomMenu()
-        {
-            bool open = _b.RoomMenuOpen;
-            string signature = open ? _b.RoomMenuIndex + "|" + _b.RoomName(_b.RoomMenuIndex) : "";
-            if (signature == _roomWindowSignature) return;
-            _roomWindowSignature = signature;
-            if (_roomWindow != null) Destroy(_roomWindow);
-            _roomWindow = null;
-            if (!open) return;
-
-            int index = _b.RoomMenuIndex;
-            string current = _b.RoomName(index);
-            _roomCustom = "";
-            var card = MakeRect("Room Window", Root, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-384f, -(TopH + 672f)), new Vector2(-24f, -(TopH + 24f)));
-            _roomWindow = card.gameObject;
-            Fill(card, Panel, true);
-            var body = Stack(card, "Body", 10f, new RectOffset(22, 22, 18, 18));
-            Stretch(body);
-            Text(body, current.Length > 0 ? current : "Назвати кімнату", 26f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 36f);
-            Text(body, "Площа " + _b.RoomArea(index).ToString("0.0", CultureInfo.InvariantCulture) + " м²", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 26f);
-            for (int i = 0; i < RoomPresets.Length; i += 2)
-            {
-                var row = Row(body, 46f);
-                for (int k = i; k < i + 2 && k < RoomPresets.Length; k++)
-                {
-                    string preset = RoomPresets[k];
-                    bool on = preset == current;
-                    Btn(row, preset, 46f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.UiNameRoom(preset), 19f);
-                }
-            }
-
-            var custom = Row(body, 50f);
-            Field(custom, "Своя назва", "", 50f, v => _roomCustom = v);
-            Btn(custom, "OK", 50f, Accent, Color.white, () => { if (_roomCustom.Trim().Length > 0) _b.UiNameRoom(_roomCustom); }, 19f);
-            var bottom = Row(body, 44f);
-            if (current.Length > 0) Btn(bottom, "Прибрати назву", 44f, PanelHi, Bad, () => _b.UiNameRoom(""), 17f);
-            Btn(bottom, "Закрити", 44f, PanelHi, Muted, () => _b.CloseRoomMenu(), 17f);
-        }
-
         // ---------------------------------------------------------------- the account menu (the letter in the top bar)
 
         GameObject _accountMenu, _confirmDialog;
@@ -1121,6 +1066,8 @@ namespace VRoom
             // what is drawn follows the page: the viewing pages choose the layer view, editing always shows the simple one
             _b.SetLayerView(page == Page.ViewTech ? 1 : page == Page.ViewEmpty ? 2 : 0);
 
+            if (_b.Ready && _stepProject != null) _b.SetEditStage(page == Page.EditWalls ? _step : 0);
+
             if (tabChanged) RebuildRail();
             RefreshChrome();
             BuildLeft();
@@ -1199,59 +1146,265 @@ namespace VRoom
             title.textWrappingMode = TextWrappingModes.NoWrap;
         }
 
-        // Two stages on the walls page: first the exterior contour (three inputs), and once it is closed the interior walls
-        // with doors and windows, drawn in the top view. "Зовнішні стіни" goes back to the first stage.
-        bool _outerEdit;
-        bool _wasClosed;
+        // The walls page goes in three steps: 1 the exterior contour, 2 the interior walls and the rooms, 3 doors and
+        // windows. Steps 2 and 3 open once the contour is closed; each has its own tools and "back / next" at the bottom.
+        int _step = 1;
+        object _stepProject;
         string _stageSignature = "";
 
-        bool InnerStage => _b.Ready && _b.Closed && !_outerEdit;
+        static readonly string[] StepNames = { "Контур", "Кімнати", "Двері, вікна" };
+        static readonly string[] StepTitles = { "Зовнішні стіни", "Внутрішні стіни", "Двері та вікна" };
+
+        // Keeps the step in line with the project: another apartment starts where it was left off, an opened contour goes back to step 1.
+        void SyncStep()
+        {
+            if (_b.ProjectKey != _stepProject)
+            {
+                _stepProject = _b.ProjectKey;
+                _step = _b.Closed ? 2 : 1;
+                _b.SetEditStage(0);
+                if (_page == Page.EditWalls) EnterStep(_step);
+                return;
+            }
+
+            if (!_b.Closed && _step != 1) _step = 1;
+            _b.SetEditStage(_page == Page.EditWalls ? _step : 0);
+        }
+
+        void GoToStep(int step)
+        {
+            if (!_b.Ready || (step > 1 && !_b.Closed)) return;
+            _step = step;
+            EnterStep(step);
+            BuildLeft();
+        }
+
+        // A step starts in the top view with the tool that is most likely wanted.
+        void EnterStep(int step)
+        {
+            _b.SetEditStage(step);
+            _b.SetPlan(true);
+            if (step == 2) _b.UiSetTool(_b.InnerCount == 0 ? 1 : 0);
+            else if (step == 3) _b.UiSetTool(2);
+            _lastMessage = _b.Message;   // the panel already says what to do, no pop-up for it
+        }
+
+        // Changes whenever something shown on the walls panel changes.
+        string WallsSignature()
+        {
+            string fields = "";
+            if (_b.SelectedKind == 1 || _b.SelectedKind == 2)
+            {
+                _b.SelectedFields(out var a, out var h, out var c);
+                fields = a + "," + h + "," + c;
+            }
+
+            return _step + "|" + _b.Guiding + "|" + _b.ActiveTool + "|" + _b.SelectionSignature + "|" + fields + "|" + _b.Closed + "|" + _b.WallCount + "|" +
+                   _b.InnerCount + "|" + _b.OpeningCount(false) + "|" + _b.OpeningCount(true) + "|" + _b.RoomSignature;
+        }
 
         void BuildRoom()
         {
-            if (InnerStage) BuildInnerStage(); else BuildOuterStage();
+            if (!_b.Ready)
+            {
+                Title("Стіни");
+                Text(_leftBody, "Спочатку відкрийте проєкт.", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 56f);
+                return;
+            }
+
+            BuildStepper();
+            Title(StepTitles[_step - 1]);
+            if (!_b.Guiding) _roomStatus = Text(_leftBody, RoomHeadline(), 18f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 66f);
+            if (_step == 1) BuildContourStep();
+            else if (_step == 2) BuildInnerStep();
+            else BuildOpeningStep();
         }
 
-        static readonly string[] ToolNames = { "Вибір", "Стіна", "Двері", "Вікно" };
+        // The three numbered steps at the top: the current one is filled, the ones that cannot be opened yet are grey.
+        void BuildStepper()
+        {
+            var row = Row(_leftBody, 66f, 8f);
+            for (int i = 1; i <= 3; i++)
+            {
+                int step = i;
+                bool on = _step == i, open = i == 1 || _b.Closed;
+                var b = Btn(row, "<size=24>" + i + "</size>\n" + StepNames[i - 1], 66f, on ? Accent : open ? AccentDim : PanelHi, on ? Color.white : open ? Accent : Muted, () => GoToStep(step), 14f);
+                b.interactable = open;
+                b.GetComponent<LayoutElement>().preferredWidth = 0f;
+                b.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            }
+        }
 
-        void ToolButton(Transform row, int tool)
+        // Pushes what follows to the bottom of the panel.
+        void PushDown()
+        {
+            var go = new GameObject("Push", typeof(RectTransform), typeof(LayoutElement));
+            go.transform.SetParent(_leftBody, false);
+            go.GetComponent<LayoutElement>().flexibleHeight = 1f;
+        }
+
+        void StepFooter(int back, string nextText, Action next, bool nextOn)
+        {
+            PushDown();
+            var b = Btn(_leftBody, nextText, 60f, nextOn ? Accent : PanelHi, nextOn ? Color.white : Muted, next, 20f);
+            b.interactable = nextOn;
+            if (back > 0) Btn(_leftBody, "← Назад: " + StepTitles[back - 1].ToLowerInvariant(), 44f, PanelHi, TextC, () => GoToStep(back), 17f);
+        }
+
+        void ToolButton(Transform row, int tool, string name)
         {
             bool on = _b.ActiveTool == tool;
-            Btn(row, ToolNames[tool], 52f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => { _b.UiSetTool(tool); BuildLeft(); }, 21f);
+            Btn(row, name, 56f, on ? Accent : PanelHi, on ? Color.white : TextC, () => { _b.UiSetTool(tool); BuildLeft(); }, 19f);
         }
+
+        void Label(string text) => Text(_leftBody, text, 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 24f);
 
         // Two small labelled fields side by side.
         void FieldPair(string labelA, string valueA, Action<string> onA, string labelB, string valueB, Action<string> onB)
         {
             var labels = Row(_leftBody, 24f);
-            Text(labels, labelA, 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
-            Text(labels, labelB ?? "", 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
-            var fields = Row(_leftBody, 52f);
-            Field(fields, "", valueA, 52f, onA);
-            if (labelB != null) Field(fields, "", valueB, 52f, onB); else Spacer(fields, 0f);
+            Text(labels, labelA, 17f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
+            Text(labels, labelB ?? "", 17f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
+            var fields = Row(_leftBody, 50f);
+            Field(fields, "", valueA, 50f, onA);
+            if (labelB != null) Field(fields, "", valueB, 50f, onB); else Spacer(fields, 0f);
         }
 
-        void BuildInnerStage()
-        {
-            Title("Внутрішні стіни");
-            _roomStatus = Text(_leftBody, RoomHeadline(), 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 78f);
+        // ---- step 1: the exterior contour
 
-            var r1 = Row(_leftBody, 52f);
-            ToolButton(r1, 0);
-            ToolButton(r1, 1);
-            var r2 = Row(_leftBody, 52f);
-            ToolButton(r2, 2);
-            ToolButton(r2, 3);
+        void BuildContourStep()
+        {
+            if (_b.SelectedKind == 1)
+            {
+                _b.SelectedFields(out var width, out var height, out var angle);
+                Text(_leftBody, "Стіна №" + _b.SelectedNumber, 24f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 32f);
+                FieldPair("Ширина, м", width, v => width = v, "Висота, м", height, v => height = v);
+                FieldPair("Кут у кінці стіни, °", angle, v => angle = v, null, null, null);
+                Btn(_leftBody, "Застосувати", 52f, Accent, Color.white, () => _b.ApplySelectedFields(width, height, angle), 22f);
+                Btn(_leftBody, "Видалити стіну", 46f, PanelHi, Bad, () => { _b.DeleteSelectedAny(); BuildLeft(); }, 20f);
+            }
+            else if (!_b.Closed)
+            {
+                FieldPair("Ширина, м", _wallWidth, v => _wallWidth = v, "Висота, м", _wallHeight, v => _wallHeight = v);
+                Label("Поворот після стіни, °");
+                var angles = Row(_leftBody, 50f);
+                Field(angles, "90", _wallAngle, 50f, v => _wallAngle = v);
+                foreach (var preset in new[] { "90", "270" })
+                {
+                    string value = preset;
+                    Btn(angles, value + "°", 50f, _wallAngle == value ? AccentDim : PanelHi, _wallAngle == value ? Accent : TextC, () => { _wallAngle = value; BuildLeft(); }, 19f);
+                }
+
+                _buildButton = Btn(_leftBody, "+ Побудувати стіну", 64f, Accent, Color.white, () => _b.UiAddWall(_wallWidth, _wallHeight, _wallAngle), 24f);
+                var r1 = Row(_leftBody, 50f);
+                Btn(r1, "Замкнути контур", 50f, PanelHi, TextC, () => _b.UiCloseContour(), 17f);
+                Btn(r1, "Прибрати останню", 50f, PanelHi, TextC, () => _b.UiDeleteLast(), 17f);
+            }
+            else
+            {
+                Text(_leftBody, "Контур замкнено: " + _b.WallCount + " стін, " + _b.Area.ToString("0.0", CultureInfo.InvariantCulture) + " м²", 20f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
+                Btn(_leftBody, "Прибрати останню стіну", 46f, PanelHi, TextC, () => _b.UiDeleteLast(), 17f);
+            }
+
+            Btn(_leftBody, "Готова квартира 3А: все одразу", 56f, AccentDim, Accent, AskReadyFlat, 17f);
+            if (_b.WallCount > 0) Btn(_leftBody, "Стерти все", 44f, PanelHi, Bad, () => _b.UiEraseAll(), 17f);
+            StepFooter(0, _b.Closed ? "Далі: внутрішні стіни →" : "Спочатку замкніть контур", () => GoToStep(2), _b.Closed);
+        }
+
+        // One click builds the whole apartment of the plan; what is already drawn is replaced, so it asks first.
+        void AskReadyFlat()
+        {
+            Action build = () => { _b.UiLoadLayout(); GoToStep(2); _b.UiSetTool(0); BuildLeft(); };
+            if (_b.WallCount == 0) build();
+            else Confirm("Побудувати квартиру 3А?", "Стіни, двері та вікна цього проєкту буде замінено. Повернути можна стрілкою «назад».", "Так, побудувати", Accent, build);
+        }
+
+        // ---- step 2: interior walls and rooms
+
+        void BuildInnerStep()
+        {
+            if (_b.Guiding) { BuildGuide(); return; }
+            Btn(_leftBody, "Навчання: стіни 3А крок за кроком", 56f, AccentDim, Accent, AskGuide, 17f);
+            var tools = Row(_leftBody, 56f);
+            ToolButton(tools, 1, "Малювати стіну");
+            ToolButton(tools, 0, "Вибрати");
+
+            if (_b.ActiveTool == 0 && _b.SelectedKind == 2)
+            {
+                _b.SelectedFields(out var length, out var height, out var thick);
+                Text(_leftBody, "Стіна №" + _b.SelectedNumber, 24f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 32f);
+                FieldPair("Довжина, м", length, v => length = v, "Висота, м", height, v => height = v);
+                FieldPair("Товщина, м", thick, v => thick = v, null, null, null);
+                Btn(_leftBody, "Застосувати", 52f, Accent, Color.white, () => _b.ApplySelectedFields(length, height, thick), 22f);
+                Btn(_leftBody, "Видалити стіну", 46f, PanelHi, Bad, () => { _b.DeleteSelectedAny(); BuildLeft(); }, 20f);
+            }
+            else
+            {
+                Text(_leftBody, "Кімнати: названо " + _b.NamedRoomCount + " з " + _b.RoomCount, 20f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 30f);
+                const int shown = 5;
+                for (int i = 0; i < _b.RoomCount && i < shown; i++)
+                {
+                    int room = i;
+                    bool unnamed = _b.RoomName(i).Length == 0;
+                    Btn(_leftBody, _b.RoomTitle(i), 38f, unnamed ? AccentDim : PanelHi, unnamed ? Accent : TextC, () => { _b.SetPlan(true); _b.UiEditRoom(room); EventSystem.current.SetSelectedGameObject(null); }, 16f);
+                }
+
+                if (_b.RoomCount > shown) Label("Ще " + (_b.RoomCount - shown) + ": клацайте їх на плані.");
+            }
+
+            var extra = Row(_leftBody, 44f);
+            Btn(extra, "Квартира 3А", 44f, PanelHi, TextC, AskReadyFlat, 15f);
+            Btn(extra, "Очистити", 44f, PanelHi, Bad, () => _b.UiClearInner(), 15f);
+            StepFooter(1, "Далі: двері та вікна →", () => GoToStep(3), true);
+        }
+
+        // The interior walls of 3A drawn by hand, one at a time, along the green line on the plan.
+        void AskGuide()
+        {
+            Action start = () => { _b.StartGuide(); BuildLeft(); };
+            if (_b.InnerCount == 0) start();
+            else Confirm("Почати навчання?", "Внутрішні стіни буде прибрано, щоб ви побудували їх самі. Повернути можна стрілкою «назад».", "Так, почати", Accent, start);
+        }
+
+        void BuildGuide()
+        {
+            int built = _b.GuideBuilt, total = _b.GuideTotal;
+            if (built < total)
+            {
+                Text(_leftBody, "Стіна " + (built + 1) + " з " + total, 28f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 40f);
+                Text(_leftBody, _b.GuideText + "\nДовжина " + _b.GuideLength.ToString("0.00", CultureInfo.InvariantCulture) + " м.", 21f, TextC, FontStyles.Normal, TextAlignmentOptions.TopLeft, 110f);
+                Text(_leftBody, "1. Наведіть мишку на зелену точку 1.\n2. Затисніть ліву кнопку.\n3. Протягніть до точки 2.\n4. Відпустіть.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 112f);
+                Btn(_leftBody, "Не виходить: поставити за мене", 48f, PanelHi, TextC, () => _b.GuidePlace(), 16f);
+            }
+            else
+            {
+                Text(_leftBody, "Усі " + total + " стін побудовано!", 26f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 80f);
+            }
+
+            Btn(_leftBody, "Закінчити навчання", 44f, PanelHi, Muted, () => { _b.StopGuide(); _b.UiSetTool(0); BuildLeft(); }, 16f);
+            StepFooter(1, "Далі: двері та вікна →", () => GoToStep(3), built == total);
+        }
+
+        // ---- step 3: doors and windows
+
+        void BuildOpeningStep()
+        {
+            var tools = Row(_leftBody, 56f);
+            ToolButton(tools, 2, "Двері");
+            ToolButton(tools, 3, "Вікно");
+            ToolButton(tools, 0, "Вибрати");
 
             int tool = _b.ActiveTool;
             if (tool == 2)
             {
-                FieldPair("Ширина дверей, м", _b.GetPlace(0), v => _b.SetPlace(0, v), "Висота, м", _b.GetPlace(1), v => _b.SetPlace(1, v));
+                WidthPresets(0, "0.7", "0.8", "0.9", "1.2");
+                FieldPair("Ширина, м", _b.GetPlace(0), v => _b.SetPlace(0, v), "Висота, м", _b.GetPlace(1), v => _b.SetPlace(1, v));
             }
             else if (tool == 3)
             {
-                FieldPair("Ширина вікна, м", _b.GetPlace(2), v => _b.SetPlace(2, v), "Підвіконня, м", _b.GetPlace(3), v => _b.SetPlace(3, v));
-                FieldPair("Висота вікна, м", _b.GetPlace(4), v => _b.SetPlace(4, v), null, null, null);
+                WidthPresets(2, "0.9", "1.2", "1.5", "1.8");
+                FieldPair("Ширина, м", _b.GetPlace(2), v => _b.SetPlace(2, v), "Висота, м", _b.GetPlace(4), v => _b.SetPlace(4, v));
+                FieldPair("Підвіконня, м", _b.GetPlace(3), v => _b.SetPlace(3, v), null, null, null);
             }
             else if (_b.SelectedKind == 3)
             {
@@ -1262,91 +1415,52 @@ namespace VRoom
                 if (window) FieldPair("Підвіконня, м", osill, v => osill = v, "Висота, м", oh, v => oh = v);
                 else FieldPair("Висота, м", oh, v => oh = v, null, null, null);
                 Btn(_leftBody, "Застосувати", 52f, Accent, Color.white, () => _b.UiApplyOpening(ow, opos, osill, oh), 22f);
-                Btn(_leftBody, window ? "Видалити вікно" : "Видалити двері", 46f, Panel, Bad, () => { _b.UiDeleteOpening(); BuildLeft(); }, 20f);
-            }
-            else if (_b.SelectedKind == 2)
-            {
-                _b.SelectedFields(out var length, out var height, out var thick);
-                Text(_leftBody, "Стіна №" + _b.SelectedNumber, 24f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 32f);
-                FieldPair("Довжина, м", length, v => length = v, "Висота, м", height, v => height = v);
-                FieldPair("Товщина, м", thick, v => thick = v, null, null, null);
-                Btn(_leftBody, "Застосувати", 52f, Accent, Color.white, () => _b.ApplySelectedFields(length, height, thick), 22f);
-                Btn(_leftBody, "Видалити стіну", 46f, Panel, Bad, () => { _b.DeleteSelectedAny(); BuildLeft(); }, 20f);
+                Btn(_leftBody, window ? "Видалити вікно" : "Видалити двері", 46f, PanelHi, Bad, () => { _b.UiDeleteOpening(); BuildLeft(); }, 20f);
             }
 
-            if (tool == 0 && _b.SelectedKind == 0 && _b.RoomCount > 0)
-            {
-                // the rooms the walls have made: a click names one
-                Text(_leftBody, "Кімнати", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 24f);
-                for (int i = 0; i < _b.RoomCount && i < 5; i++)
-                {
-                    int room = i;
-                    bool unnamed = _b.RoomName(i).Length == 0;
-                    Btn(_leftBody, _b.RoomTitle(i), 38f, unnamed ? AccentDim : PanelHi, unnamed ? Accent : TextC, () => _b.OpenRoomMenu(room), 17f);
-                }
-            }
-
-            var r3 = Row(_leftBody, 50f);
-            Btn(r3, "Типове планування", 50f, PanelHi, TextC, () => { if (_b.Ready) _b.UiLoadLayout(); }, 17f);
-            Btn(r3, "Очистити", 50f, PanelHi, Bad, () => { if (_b.Ready) _b.UiClearInner(); }, 17f);
-            Btn(_leftBody, "← Зовнішні стіни", 46f, PanelHi, TextC, () => { _outerEdit = true; _b.UiSetTool(0); BuildLeft(); }, 19f);
+            Text(_leftBody, "Дверей: " + _b.OpeningCount(false) + "  ·  вікон: " + _b.OpeningCount(true), 19f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 30f);
+            var clear = Btn(_leftBody, "Очистити двері та вікна", 44f, PanelHi, Bad, () => { _b.UiClearOpenings(); BuildLeft(); }, 17f);
+            clear.interactable = _b.OpeningCount(false) + _b.OpeningCount(true) > 0;
+            StepFooter(2, "Готово: до меблів →", () => ShowPage(Page.EditFurniture), true);
         }
 
-        void BuildOuterStage()
+        // Ready-made widths: one click instead of typing.
+        void WidthPresets(int place, params string[] widths)
         {
-            Title("Стіни");
-            _roomStatus = Text(_leftBody, _b.Ready ? RoomHeadline() : "Спочатку відкрийте проєкт: вкладка «Проєкт».", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 56f);
-
-            Text(_leftBody, "Ширина стіни, м", 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 28f);
-            Field(_leftBody, "6", _wallWidth, 60f, v => _wallWidth = v);
-            Text(_leftBody, "Висота стіни, м", 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 28f);
-            Field(_leftBody, "2.7", _wallHeight, 60f, v => _wallHeight = v);
-            Text(_leftBody, "Правий кут, °", 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 28f);
-            Field(_leftBody, "90", _wallAngle, 60f, v => _wallAngle = v);
-
-            _buildButton = Btn(_leftBody, "Побудувати стіну", 64f, Accent, Color.white, () => { if (_b.Ready) _b.UiAddWall(_wallWidth, _wallHeight, _wallAngle); }, 26f);
-            _buildButton.interactable = _b.Ready && !_b.Closed;
-
-            var r1 = Row(_leftBody, 56f);
-            Btn(r1, "Замкнути контур", 56f, PanelHi, TextC, () => { if (_b.Ready) _b.UiCloseContour(); }, 20f);
-            Btn(r1, "Видалити останню", 56f, PanelHi, TextC, () => { if (_b.Ready) _b.UiDeleteLast(); }, 20f);
-            var r2 = Row(_leftBody, 56f);
-            Btn(r2, "Стерти все", 56f, PanelHi, Bad, () => { if (_b.Ready) _b.UiEraseAll(); }, 20f);
-            Btn(r2, "Типове планування", 56f, PanelHi, TextC, () => { if (_b.Ready) _b.UiLoadLayout(); }, 17f);
-            if (_b.Ready && _b.Closed)
+            Label("Типова ширина, м");
+            var row = Row(_leftBody, 46f, 8f);
+            foreach (var width in widths)
             {
-                Btn(_leftBody, "Далі: внутрішні стіни →", 64f, Accent, Color.white, () =>
-                {
-                    _outerEdit = false;
-                    _b.UiSetTool(0);
-                    BuildLeft();
-                }, 22f);
-            }
-            else
-            {
-                Text(_leftBody, "Замкніть контур, і можна будувати внутрішні стіни, двері та вікна.", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+                string value = width;
+                bool on = _b.GetPlace(place) == value;
+                Btn(row, value, 46f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => { _b.SetPlace(place, value); BuildLeft(); }, 18f);
             }
         }
 
         string RoomHeadline()
         {
-            if (InnerStage)
+            int tool = _b.ActiveTool;
+            if (_step == 1)
             {
-                switch (_b.ActiveTool)
-                {
-                    case 1: return "Тягни від точки до точки: кінець липне до кутів і стін (зелена мітка). Esc: вийти.";
-                    case 2: return "Клацни на стіну, щоб поставити двері. Esc: вийти.";
-                    case 3: return "Клацни на стіну, щоб поставити вікно. Esc: вийти.";
-                    default: return "Клацни стіну, двері чи вікно, щоб змінити. Кінці стін можна тягнути. Delete: видалити.";
-                }
+                if (_b.Closed) return "Перевірте розміри: тягніть кути на 2D плані або клацніть стіну чи її довжину.";
+                return "Вводьте стіни по черзі, проти годинникової стрілки. Зараз стіна №" + (_b.WallCount + 1) + ".";
             }
 
-            return _b.Closed ? "Контур замкнено · " + _b.WallCount + " стін" : "Стіна №" + (_b.WallCount + 1) + " · додайте наступну";
+            if (_step == 2)
+            {
+                return tool == 1
+                    ? "Натисніть, потягніть і відпустіть. Щоб назвати кімнату, клацніть її напис і введіть назву."
+                    : "Клацніть стіну, щоб змінити її; кінці можна тягнути. Клацніть напис кімнати, щоб вписати назву.";
+            }
+
+            if (tool == 2) return "Оберіть ширину та клацніть стіну там, де мають бути двері.";
+            if (tool == 3) return "Оберіть ширину та клацніть стіну там, де має бути вікно.";
+            return "Клацніть двері чи вікно на плані, щоб змінити або видалити.";
         }
 
         void RefreshRoomStatus()
         {
-            if (_roomStatus != null && _b.Ready && _lastMessage == "") _roomStatus.text = RoomHeadline();
+            if (_roomStatus != null && _b.Ready) _roomStatus.text = RoomHeadline();
             if (_buildButton != null) _buildButton.interactable = _b.Ready && !_b.Closed;
         }
 

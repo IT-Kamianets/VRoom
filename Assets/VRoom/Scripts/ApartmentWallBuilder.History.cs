@@ -58,7 +58,7 @@ namespace VRoom
             _h0 = s.h0;
             _inner = new List<Inner>(s.inner);
             _roomLabels = new List<RoomLabel>(s.rooms ?? new List<RoomLabel>());
-            _roomMenu = -1;
+            _roomEdit = -1;
             _selected = -1;
             _selInner = -1;
             _selOp = false;

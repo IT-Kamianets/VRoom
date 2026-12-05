@@ -6,7 +6,7 @@ namespace VRoom
     /// <summary>
     /// The technical networks of the apartment (electrical, plumbing, heating and ventilation, gas, low voltage), drawn
     /// for the "technical infrastructure" viewing page. They follow the layout of the 3A apartment plan (the same
-    /// coordinates as <see cref="PlanLayout"/>): panels and risers, lines and the points where they end. Each network
+    /// coordinates as <see cref="FlatWalls"/>): panels and risers, lines and the points where they end. Each network
     /// is its own group, switched on and off from the page.
     /// </summary>
     public partial class ApartmentWallBuilder

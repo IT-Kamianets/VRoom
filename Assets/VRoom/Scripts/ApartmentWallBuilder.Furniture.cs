@@ -539,8 +539,8 @@ namespace VRoom
             var e = Event.current;
             float s = Screen.height / 900f;
             bool overUi = OverUi(e.mousePosition, s);
-            bool typing = _editKind != 0 || (TypingInField != null && TypingInField());
-            bool canPick = ActiveTool == 0 && _editKind == 0 && (_plan2D || _camMode != CamMode.Walk);
+            bool typing = _editKind != 0 || _roomEdit >= 0 || (TypingInField != null && TypingInField());
+            bool canPick = ActiveTool == 0 && _editKind == 0 && _roomEdit < 0 && (_plan2D || _camMode != CamMode.Walk);
 
             var ray = cam.ScreenPointToRay(new Vector3(e.mousePosition.x, Screen.height - e.mousePosition.y, 0f));
 

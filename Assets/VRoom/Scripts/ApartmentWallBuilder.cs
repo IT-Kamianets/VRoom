@@ -129,7 +129,7 @@ namespace VRoom
             _h0 = _projects[index].h0;
             _inner = new List<Inner>(_projects[index].inner ?? new List<Inner>());
             _roomLabels = new List<RoomLabel>(_projects[index].rooms ?? new List<RoomLabel>());
-            _roomMenu = -1;
+            _roomEdit = -1;
             _selInner = -1;
             _drawInner = false;
             ClearHistory();

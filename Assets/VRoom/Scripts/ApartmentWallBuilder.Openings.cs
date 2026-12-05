@@ -409,7 +409,7 @@ namespace VRoom
         bool HandleOpeningEvents(Camera cam, float s, Event e, bool overWindow)
         {
             if (_dragInnerIndex >= 0 || _drawStart.HasValue || _dragCorner >= 0) return false;
-            if (overWindow || e.type != EventType.MouseDown || e.button != 0) return false;
+            if (!OpeningsEditable || overWindow || e.type != EventType.MouseDown || e.button != 0) return false;
 
             if (_openTool > 0)
             {
@@ -430,11 +430,12 @@ namespace VRoom
             var pts = Points();
             foreach (var p in pts)
             {
-                if (Vector2.Distance(WorldToGui(cam, p), e.mousePosition) <= PickRadius * s) return false;
+                if (OuterEditable && Vector2.Distance(WorldToGui(cam, p), e.mousePosition) <= PickRadius * s) return false;
             }
 
             foreach (var w in _inner)
             {
+                if (!InnerEditable) break;
                 if (Vector2.Distance(WorldToGui(cam, new Vector2(w.x1, w.z1)), e.mousePosition) <= PickRadius * s) return false;
                 if (Vector2.Distance(WorldToGui(cam, new Vector2(w.x2, w.z2)), e.mousePosition) <= PickRadius * s) return false;
             }
@@ -466,7 +467,7 @@ namespace VRoom
         {
             var e = Event.current;
             if (e.type != EventType.KeyDown) return;
-            bool typing = _editKind != 0 || (TypingInField != null && TypingInField());
+            bool typing = _editKind != 0 || _roomEdit >= 0 || (TypingInField != null && TypingInField());
             if (typing) return;
             if (e.keyCode == KeyCode.Escape && (_openTool > 0 || _drawInner))
             {
@@ -479,6 +480,11 @@ namespace VRoom
             else if (e.keyCode == KeyCode.Delete && OpeningValid())
             {
                 _pending = DeleteSelectedOpening;
+                e.Use();
+            }
+            else if (e.keyCode == KeyCode.Delete && EditStage == 2 && _selInner >= 0)
+            {
+                _pending = DeleteSelectedInner;
                 e.Use();
             }
             else if (e.keyCode == KeyCode.Delete && _selFurniture != null)

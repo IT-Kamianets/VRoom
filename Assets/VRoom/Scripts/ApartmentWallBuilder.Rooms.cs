@@ -7,7 +7,7 @@ namespace VRoom
     /// <summary>
     /// Rooms and drawing help for the interior walls.
     /// Rooms: the closed contour and the interior walls cut the apartment into areas; every area is found on a small grid
-    /// (flood fill between the walls) and can be named: kitchen, bedroom and so on. A name belongs to a point of the plan,
+    /// (flood fill between the walls) and can be named: the user types the name right on the plan. A name belongs to a point of the plan,
     /// so it follows the room when the walls around it move. Doorways do not join rooms, only walls do.
     /// Drawing help: the end of a new wall is drawn to corners, to the ends of other walls and onto walls, and a line that
     /// is nearly horizontal or vertical becomes exactly so.
@@ -26,15 +26,14 @@ namespace VRoom
 
         List<RoomLabel> _roomLabels = new List<RoomLabel>();
         readonly List<Room> _rooms = new List<Room>();
-        int _roomMenu = -1;      // the room whose naming window is open
-        bool _roomWatch;         // a wall was just drawn: if it made a new room, ask for its name
+        int _roomEdit = -1;      // the room whose name is being typed on the plan
+        string _roomText = "", _roomOriginal = "";
+        bool _roomFocus;
         int _drawEndKind;        // what the end of the wall being drawn snapped to (0 grid, 1 corner, 2 wall)
 
         // ---------------------------------------------------------------- the public face
 
         public int RoomCount => _rooms.Count;
-        public bool RoomMenuOpen => _roomMenu >= 0 && _roomMenu < _rooms.Count && _plan2D && _closed;
-        public int RoomMenuIndex => _roomMenu;
         public string RoomName(int i) => i >= 0 && i < _rooms.Count ? _rooms[i].name : "";
         public float RoomArea(int i) => i >= 0 && i < _rooms.Count ? _rooms[i].area : 0f;
 
@@ -57,32 +56,34 @@ namespace VRoom
             }
         }
 
-        public void OpenRoomMenu(int i)
+        /// <summary>Opens the text box on the room: its name is typed there, erased or changed.</summary>
+        public void UiEditRoom(int i)
         {
             if (i < 0 || i >= _rooms.Count) return;
-            _roomMenu = i;
+            CommitRoomEdit();
+            if (_editKind != 0) CommitLabelEdit();
+            _roomEdit = i;
+            _roomText = _roomOriginal = _rooms[i].name;
+            _roomFocus = true;
+            _selInner = -1;
+            _selected = -1;
             Version++;
         }
 
-        public void CloseRoomMenu()
+        // Applies what is in the box (an empty box removes the name) and closes it.
+        void CommitRoomEdit()
         {
-            _roomMenu = -1;
-            Version++;
-        }
-
-        /// <summary>Gives the room whose window is open this name (empty: removes the name) and closes the window.</summary>
-        public void UiNameRoom(string name)
-        {
-            if (_roomMenu < 0 || _roomMenu >= _rooms.Count) return;
-            name = (name ?? "").Trim();
-            if (name.Length > 24) name = name.Substring(0, 24);
-            var room = _rooms[_roomMenu];
+            int i = _roomEdit;
+            _roomEdit = -1;
+            if (i < 0 || i >= _rooms.Count) return;
+            string name = (_roomText ?? "").Trim();
+            if (name == _roomOriginal) return;
+            var room = _rooms[i];
             PushUndo();
             var sorted = new List<int>(room.labels);
             sorted.Sort();
             for (int k = sorted.Count - 1; k >= 0; k--) _roomLabels.RemoveAt(sorted[k]);
             if (name.Length > 0) _roomLabels.Add(new RoomLabel { x = room.point.x, z = room.point.y, name = name });
-            _roomMenu = -1;
             ComputeRooms();
             Save();
             _error = false;
@@ -95,12 +96,10 @@ namespace VRoom
         // Called after every rebuild of the walls.
         void ComputeRooms()
         {
-            int before = _rooms.Count;
             _rooms.Clear();
             if (!_closed || _walls.Count < 3)
             {
-                _roomMenu = -1;
-                _roomWatch = false;
+                _roomEdit = -1;
                 return;
             }
 
@@ -224,24 +223,7 @@ namespace VRoom
                 if (_rooms[ri].name.Length == 0) _rooms[ri].name = l.name;
             }
 
-            // a wall has just closed a new room: ask for its name (the smallest room still without one)
-            if (_roomWatch)
-            {
-                _roomWatch = false;
-                if (before > 0 && _rooms.Count > before)
-                {
-                    int pick = -1;
-                    for (int k = 0; k < _rooms.Count; k++)
-                    {
-                        if (_rooms[k].name.Length == 0 && (pick < 0 || _rooms[k].area < _rooms[pick].area)) pick = k;
-                    }
-
-                    _roomMenu = pick;
-                    return;
-                }
-            }
-
-            if (_roomMenu >= _rooms.Count) _roomMenu = -1;
+            if (_roomEdit >= _rooms.Count) _roomEdit = -1;
         }
 
         // ---------------------------------------------------------------- the plan: names on the rooms
@@ -257,12 +239,13 @@ namespace VRoom
 
         void DrawRoomsRepaint(Camera cam, float s, bool overWindow)
         {
-            if (!_closed) return;
+            if (!_closed || EditStage == 1) return;
             var mouse = Event.current.mousePosition;
-            bool quiet = _drawInner || _openTool > 0;   // while a wall or a door is being placed the names stay out of the way
+            bool quiet = _drawInner || _openTool > 0 || !RoomsEditable;   // while a wall or a door is being placed the names stay out of the way
             int savedSize = _planLabel.fontSize;
             for (int i = 0; i < _rooms.Count; i++)
             {
+                if (i == _roomEdit || (!RoomsEditable && _rooms[i].name.Length == 0)) continue;
                 var rect = RoomChip(cam, i, s);
                 bool hover = !overWindow && !quiet && rect.Contains(mouse);
                 var r = _rooms[i];
@@ -289,23 +272,79 @@ namespace VRoom
             GUI.color = Color.white;
         }
 
-        // A click on a room's name opens its window.
+        // A click (left or right) on a room's name opens the text box on it; a click elsewhere applies what was typed.
         bool HandleRoomEvents(Camera cam, float s, Event e, bool overWindow)
         {
-            if (!_closed || overWindow || e.type != EventType.MouseDown || e.button != 0) return false;
-            if (_drawInner || _openTool > 0 || _drawStart.HasValue || _dragInnerIndex >= 0 || _dragCorner >= 0 || _editKind != 0) return false;
+            if (e.type != EventType.MouseDown || (e.button != 0 && e.button != 1)) return false;
+            if (_roomEdit >= 0)
+            {
+                if (!overWindow && e.button == 0 && RoomEditRect(cam, s).Contains(e.mousePosition)) return true;   // the text box takes the click itself
+                CommitRoomEdit();
+            }
+
+            if (!_closed || EditStage == 1 || overWindow) return false;
+            if (_drawStart.HasValue || _dragInnerIndex >= 0 || _dragCorner >= 0) return false;
+            bool left = e.button == 0;
+            // the left button also places walls, doors and windows; the right one always means "edit this name"
+            if (left && (!RoomsEditable || _openTool > 0 || Guiding)) return false;
+            if (left && _drawInner)
+            {
+                SnapWallPoint(cam, GuiToWorld(cam, e.mousePosition), null, -1, out int kind);
+                if (kind != 0) return false;   // a new wall starts here, on a corner or on a wall
+            }
+
             for (int i = 0; i < _rooms.Count; i++)
             {
+                if (!RoomsEditable && _rooms[i].name.Length == 0) continue;
                 if (!RoomChip(cam, i, s).Contains(e.mousePosition)) continue;
-                _roomMenu = i;
-                _selInner = -1;
-                _selected = -1;
-                Version++;
+                UiEditRoom(i);
                 e.Use();
                 return true;
             }
 
             return false;
+        }
+
+        // ---------------------------------------------------------------- the text box with the name
+
+        Rect RoomEditRect(Camera cam, float s)
+        {
+            var p = WorldToGui(cam, _rooms[_roomEdit].point);
+            float w = Mathf.Max(230f, (_roomText ?? "").Length * 14f + 50f) * s;
+            return new Rect(p.x - w * 0.5f, p.y - 20f * s, w, 40f * s);
+        }
+
+        void DrawRoomEditor(Camera cam, float s, Event e)
+        {
+            if (_roomEdit < 0 || _roomEdit >= _rooms.Count) return;
+            if (e.type == EventType.KeyDown)
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { CommitRoomEdit(); e.Use(); GUIUtility.keyboardControl = 0; return; }
+                if (e.keyCode == KeyCode.Escape) { _roomEdit = -1; Version++; e.Use(); GUIUtility.keyboardControl = 0; return; }
+            }
+
+            var rect = RoomEditRect(cam, s);
+            PrepareEditStyle(s);
+            Box(new Rect(rect.x - 3f * s, rect.y - 3f * s, rect.width + 6f * s, rect.height + 6f * s), new Color(0.58f, 0.40f, 0.96f));
+            var hint = new Rect(rect.center.x - 150f * s, rect.yMax + 6f * s, 300f * s, 24f * s);
+            Box(hint, new Color(0.05f, 0.07f, 0.13f, 0.88f));
+            GUI.color = Color.white;
+            int savedSize = _planLabel.fontSize;
+            _planLabel.fontSize = Mathf.RoundToInt(14f * s);
+            GUI.Label(hint, "Впишіть назву й натисніть Enter", _planLabel);
+            _planLabel.fontSize = savedSize;
+
+            GUI.SetNextControlName("PlanRoomEdit");
+            _roomText = GUI.TextField(rect, _roomText ?? "", 24, _editStyle);
+            if (_roomFocus)
+            {
+                GUI.FocusControl("PlanRoomEdit");
+                if (e.type == EventType.Repaint && GUIUtility.keyboardControl != 0)
+                {
+                    if (GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl) is TextEditor editor) editor.MoveTextEnd();
+                    _roomFocus = false;
+                }
+            }
         }
 
         // ---------------------------------------------------------------- drawing help: where a wall end lands

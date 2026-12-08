@@ -198,7 +198,9 @@ namespace VRoom
                     var a = WorldToGui(cam, pts[i]);
                     var b = WorldToGui(cam, pts[i + 1]);
                     bool sel = i == _selected;
-                    Line(a, b, (sel ? 6f : 3f) * s, sel ? new Color(0.58f, 0.40f, 0.96f) : new Color(0.45f, 0.70f, 1f));
+                    // Apartment outline: bold dark line with a white halo so it stands out from the plan and the network lines.
+                    Line(a, b, (sel ? 13f : 11f) * s, new Color(1f, 1f, 1f, 0.95f));
+                    Line(a, b, (sel ? 8f : 6f) * s, sel ? new Color(0.58f, 0.40f, 0.96f) : new Color(0.10f, 0.13f, 0.30f));
 
                     var wdir = (pts[i + 1] - pts[i]);
                     var outward = wdir.sqrMagnitude < 1e-6f ? Vector2.zero : new Vector2(wdir.y, wdir.x).normalized * 36f * s;

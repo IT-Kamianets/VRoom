@@ -1064,7 +1064,7 @@ namespace VRoom
             if (tab == 0) _lastViewPage = page; else _lastEditPage = page;
 
             // what is drawn follows the page: the viewing pages choose the layer view, editing always shows the simple one
-            _b.SetLayerView(page == Page.ViewTech ? 1 : page == Page.ViewEmpty ? 2 : 0);
+            _b.SetLayerView(page == Page.ViewTech || page == Page.EditTech ? 1 : page == Page.ViewEmpty ? 2 : 0);
 
             if (_b.Ready && _stepProject != null) _b.SetEditStage(page == Page.EditWalls ? _step : 0);
 
@@ -1647,7 +1647,7 @@ namespace VRoom
                 bool on = _b.UtilityOn(i);
                 var chip = Btn(_leftBody, UtilityNames[i], 58f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.ToggleUtility(index), 21f);
                 var dot = MakeRect("Color", chip.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(16f, -9f), new Vector2(34f, 9f));
-                Fill(dot, on ? ApartmentWallBuilder.UtilityColors[i] : Color.Lerp(ApartmentWallBuilder.UtilityColors[i], Bg, 0.65f), true, false);
+                Fill(dot, on ? ApartmentWallBuilder.UtilityColor(i) : Color.Lerp(ApartmentWallBuilder.UtilityColor(i), Bg, 0.65f), true, false);
                 var chipLabel = chip.GetComponentInChildren<TMP_Text>();   // the text starts after the colour dot
                 chipLabel.alignment = TextAlignmentOptions.Left;
                 chipLabel.rectTransform.offsetMin = new Vector2(48f, chipLabel.rectTransform.offsetMin.y);
@@ -1661,7 +1661,15 @@ namespace VRoom
         void BuildEditTech()
         {
             Title("Інфраструктура");
-            Text(_leftBody, "Оберіть мережу, яку будете прокладати у квартирі.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            Text(_leftBody, "Усі мережі за один клік: програма розставить їх за планом і назвами кімнат та правилами (щит у коридорі, розетки не ближче 0.5 м до дверей, стояки у ванній і на кухні, радіатори під вікнами, газ лише на кухні).", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 150f);
+            Btn(_leftBody, _b.AutoInfraOn ? "Прокласти заново" : "Прокласти все автоматично", 64f, Accent, Color.white, () =>
+            {
+                ShowToast(_b.AutoInfrastructure());
+                BuildLeft();
+            }, 21f);
+            if (_b.AutoInfraOn) Btn(_leftBody, "Прибрати мережі", 52f, PanelHi, TextC, () => { _b.ClearInfrastructure(); BuildLeft(); }, 19f);
+            Spacer(_leftBody, 8f);
+            Text(_leftBody, "Або оберіть мережу, яку будете прокладати вручну.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
             for (int i = 0; i < UtilityNames.Length; i++)
             {
                 int index = i;

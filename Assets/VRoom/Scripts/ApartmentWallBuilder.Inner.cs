@@ -210,7 +210,9 @@ namespace VRoom
                 var a = WorldToGui(cam, new Vector2(w.x1, w.z1));
                 var b = WorldToGui(cam, new Vector2(w.x2, w.z2));
                 bool sel = i == _selInner;
-                Line(a, b, (sel ? 6f : 4f) * s, sel ? new Color(0.58f, 0.40f, 0.96f) : new Color(0.70f, 0.78f, 1f));
+                // interior walls: a dark line with a white halo, a little thinner than the exterior contour
+                Line(a, b, (sel ? 10f : 8f) * s, new Color(1f, 1f, 1f, 0.9f));
+                Line(a, b, (sel ? 6f : 4.5f) * s, sel ? new Color(0.58f, 0.40f, 0.96f) : new Color(0.22f, 0.26f, 0.45f));
 
                 var dir = new Vector2(w.x2 - w.x1, w.z2 - w.z1);
                 var mid = (a + b) * 0.5f;

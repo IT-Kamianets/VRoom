@@ -97,6 +97,7 @@ namespace VRoom
         void ComputeRooms()
         {
             _rooms.Clear();
+            _gState = null;
             if (!_closed || _walls.Count < 3)
             {
                 _roomEdit = -1;
@@ -210,6 +211,11 @@ namespace VRoom
                 roomOf[f] = _rooms.Count;
                 _rooms.Add(new Room { area = area, point = lo + new Vector2((best % nx + 0.5f) * cell, (best / nx + 0.5f) * cell) });
             }
+
+            // the grid stays for the automatic infrastructure: which room every cell belongs to
+            _gLo = lo; _gCell = cell; _gNx = nx; _gNy = ny; _gState = state;
+            _gFillRoom = new int[fill];
+            for (int f = 0; f < fill; f++) _gFillRoom[f] = roomOf.TryGetValue(f, out int roomIndex) ? roomIndex : -1;
 
             // names: a name belongs to the room that holds its point (the first name wins when two meet in one room)
             for (int k = 0; k < _roomLabels.Count; k++)

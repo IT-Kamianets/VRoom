@@ -21,6 +21,37 @@ namespace VRoom
             new Color(0.71f, 0.55f, 1.00f),
         };
 
+        // deeper colours for the light theme, where the bright ones disappear on the pale plan
+        static readonly Color[] UtilityColorsLight =
+        {
+            new Color(0.82f, 0.52f, 0.00f),
+            new Color(0.05f, 0.22f, 0.78f),
+            new Color(0.00f, 0.52f, 0.24f),
+            new Color(0.92f, 0.30f, 0.00f),
+            new Color(0.50f, 0.10f, 0.78f),
+        };
+        static readonly Color HotColor = new Color(1.00f, 0.36f, 0.36f);
+        static readonly Color HotColorLight = new Color(0.82f, 0.05f, 0.12f);
+
+        static bool LightTheme => PlayerPrefs.GetInt("VRoomLightTheme", 1) == 1;
+        public static Color UtilityColor(int i) => LightTheme ? UtilityColorsLight[i] : UtilityColors[i];
+
+        // the materials follow the theme at every refresh, so a switch shows at once
+        void ApplyNetworkTheme()
+        {
+            bool light = LightTheme;
+            for (int i = 0; i < _networkMaterials.Length; i++) PaintGlow(_networkMaterials[i], light ? UtilityColorsLight[i] : UtilityColors[i], light);
+            PaintGlow(_hotMaterial, light ? HotColorLight : HotColor, light);
+        }
+
+        static void PaintGlow(Material m, Color color, bool light)
+        {
+            if (m == null) return;
+            m.color = color;
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
+            m.SetColor("_EmissionColor", color * (light ? 0.35f : 0.9f));
+        }
+
         readonly GameObject[] _networkGroups = new GameObject[5];
         readonly Material[] _networkMaterials = new Material[5];
         GameObject _networksRoot;
@@ -45,7 +76,8 @@ namespace VRoom
 
         void ApplyNetworks()
         {
-            bool show = LayerView == 1 && PlanMatchesNetworks();
+            // _infraMode: 0 = the ready layout of the 3A plan (when the plan matches it), 1 = laid out automatically, 2 = none
+            bool show = LayerView == 1 && (_infraMode == 1 ? _gState != null : _infraMode == 0 && PlanMatchesNetworks());
             if (!show)
             {
                 if (_networksRoot != null) _networksRoot.SetActive(false);
@@ -54,15 +86,23 @@ namespace VRoom
 
             if (_networksRoot == null)
             {
-                try { BuildNetworks(); }
+                if (_infraMode == 1 && Dragging) return;   // the networks follow the plan once the corner is released
+                try { if (_infraMode == 1) BuildAutoNetworks(); else BuildNetworks(); }
                 catch (System.Exception exception) { Debug.LogError("[VRoom] networks failed: " + exception); return; }
             }
 
+            ApplyNetworkTheme();
             _networksRoot.SetActive(true);
             for (int i = 0; i < _networkGroups.Length; i++) _networkGroups[i].SetActive(_utilities[i]);
         }
 
         void BuildNetworks()
+        {
+            CreateNetworkRoot();
+            BuildReadyNetworks();
+        }
+
+        void CreateNetworkRoot()
         {
             _networksRoot = new GameObject("Networks");
             _networksRoot.transform.SetParent(transform, false);
@@ -74,8 +114,12 @@ namespace VRoom
                 _networkGroups[i].transform.SetParent(_networksRoot.transform, false);
                 _networkMaterials[i] = GlowMaterial(shader, UtilityColors[i]);
             }
+        }
 
-            Vector3 P(float x, float h, float z) => new Vector3(x, h, z);
+        void BuildReadyNetworks()
+        {
+            // everything stays inside the walls of the contour (the layout was drawn by hand, a few points stuck out)
+            Vector3 P(float x, float h, float z) => new Vector3(Mathf.Clamp(x, -0.75f, 12.3f), h, Mathf.Clamp(z, 0.12f, 7.35f));
 
             // ---- electrical: the panel in the hall, ceiling lines to every room, sockets and switches
             const int E = 0;
@@ -107,7 +151,7 @@ namespace VRoom
 
             // ---- plumbing: cold (blue) and hot (red) from the risers to the bathroom, the WC and the kitchen
             const int W = 1;
-            var hot = new Color(1.00f, 0.36f, 0.36f);
+            var hot = HotColor;
             Box(W, P(7.0f, 1.3f, 2.6f), new Vector3(0.25f, 2.6f, 0.25f));                          // riser behind the bathroom
             Line(W, 0.05f, P(7.0f, 0.2f, 2.6f), P(7.0f, 0.2f, 0.4f), P(5.5f, 0.2f, 0.4f));         // bath
             Line(W, 0.05f, P(7.0f, 0.2f, 2.6f), P(7.0f, 0.2f, 1.3f), P(6.4f, 0.2f, 1.3f));         // wash basin

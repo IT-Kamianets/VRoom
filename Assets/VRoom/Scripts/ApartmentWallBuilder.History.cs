@@ -20,6 +20,8 @@ namespace VRoom
             public List<Inner> inner;
             public List<RoomLabel> rooms;
             public List<Piece> furniture;   // null while the furniture is still being restored: then it is left alone
+            public List<InfraItem> infra;
+            public int infraMode;
         }
 
         readonly List<Snapshot> _undo = new List<Snapshot>();
@@ -27,7 +29,7 @@ namespace VRoom
 
         Snapshot Take()
         {
-            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = FurnitureLoading ? null : CollectFurniture() };
+            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = FurnitureLoading ? null : CollectFurniture(), infra = _infra.ConvertAll(InfClone), infraMode = _infraMode };
         }
 
         // Adds a snapshot taken earlier (before a change that is only known to succeed now) to the undo history.
@@ -58,6 +60,13 @@ namespace VRoom
             _h0 = s.h0;
             _inner = new List<Inner>(s.inner);
             _roomLabels = new List<RoomLabel>(s.rooms ?? new List<RoomLabel>());
+            _infra = (s.infra ?? new List<InfraItem>()).ConvertAll(InfClone);
+            _infraMode = s.infraMode;
+            _infraSel = -1;
+            _infraAdding = null;
+            _infraBackup = null;
+            _infraPending = null;
+            _infraPrepared = false;
             _roomEdit = -1;
             _selected = -1;
             _selInner = -1;

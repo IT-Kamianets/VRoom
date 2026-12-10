@@ -585,7 +585,7 @@ namespace VRoom
                     if (!_pressTurning && Mathf.Abs(e.mousePosition.x - _pressMouse.x) > 6f) { _pressTurning = true; _pressBefore = Take(); }
                     if (_pressTurning)
                     {
-                        float a = Mathf.Round((_pressAngle + (e.mousePosition.x - _pressMouse.x) * 0.7f) / 5f) * 5f;
+                        float a = Mathf.Round((_pressAngle - (e.mousePosition.x - _pressMouse.x) * 0.7f) / 5f) * 5f;
                         _pressPiece.transform.rotation = Quaternion.Euler(0f, a, 0f);
                         if (CanStand(_pressPiece, out _)) _turnValidAngle = a;
                         else _pressPiece.transform.rotation = Quaternion.Euler(0f, _turnValidAngle, 0f);

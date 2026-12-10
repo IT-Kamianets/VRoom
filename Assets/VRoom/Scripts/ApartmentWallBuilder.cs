@@ -21,7 +21,7 @@ namespace VRoom
 
         [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
-        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; }
+        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public bool coachSeen; }
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
@@ -280,6 +280,7 @@ namespace VRoom
             HistoryKeys();            // Ctrl+Z and Ctrl+Y
             OpeningKeys();            // Escape leaves the tool, Delete removes the selected door or window
             if (Event.current.type == EventType.Repaint) InfraGUI();   // the handles of the pieces are drawn above everything
+            OverlayGui?.Invoke();   // what the editor screen draws above everything (the tutorial bubble)
             if (UseShell) return;     // the editor screen (EditorShell) replaces this window and the side bar
             float s = Screen.height / 900f;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));

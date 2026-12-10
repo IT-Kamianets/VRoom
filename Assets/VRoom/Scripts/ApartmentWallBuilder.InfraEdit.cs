@@ -18,6 +18,7 @@ namespace VRoom
         float _infraRebuildAt;
         readonly List<(int item, int net, string text)> _infraWarn = new List<(int item, int net, string text)>();
         GUIStyle _infraLabel;
+        Snapshot _infraSnap;
         InfraItem _infraBackup;     // the piece as it was before the last change, to go back to
         bool _infraBackupNew;
         string _infraPending;       // the warning shown in the middle of the screen, waiting for OK or Back
@@ -57,6 +58,7 @@ namespace VRoom
 
             if (_infraBackupNew) _infraSel = -1;
             _infraBackup = null;
+            if (_undo.Count > 0) _undo.RemoveAt(_undo.Count - 1);   // the change is taken back, so it is not a step of the history either
             _infraPending = null;
             RefreshInfra(false);
         }
@@ -118,6 +120,7 @@ namespace VRoom
             var it = InfSelected();
             if (it == null) return;
             if (_infraPending != null) return;
+            PushUndo();
             _infraBackup = InfClone(it);
             _infraBackupNew = false;
             it.h = Mathf.Clamp(Mathf.Round((it.h + delta) * 100f) / 100f, 0f, 3f);
@@ -129,6 +132,7 @@ namespace VRoom
         {
             var it = InfSelected();
             if (it == null) return;
+            PushUndo();
             _infra.Remove(it);
             _infraSel = -1;
             RefreshInfra(false);
@@ -373,6 +377,7 @@ namespace VRoom
                 if (_infraAdding != null)
                 {
                     var def = InfDef(_infraAdding);
+                    PushUndo();
                     var it = InfAdd(_infraAdding, InfMouseWorld(cam, e.mousePosition, def.h), Vector2.zero);
                     InfSnap(it, new Vector2(it.x, it.z));
                     if (it.kind == "radiator") it.w = 1f;
@@ -399,6 +404,7 @@ namespace VRoom
                 {
                     _infraSel = hit.id;
                     _infraBackup = InfClone(hit);
+                    _infraSnap = Take();
                     _infraBackupNew = false;
                     _infraDrag = true;
                     Version++;
@@ -430,8 +436,13 @@ namespace VRoom
             else if (e.rawType == EventType.MouseUp && _infraDrag)
             {
                 _infraDrag = false;
+                var moved = InfSelected();
+                bool changed = moved != null && _infraBackup != null && (Mathf.Abs(moved.x - _infraBackup.x) > 1e-4f || Mathf.Abs(moved.z - _infraBackup.z) > 1e-4f);
+                if (changed) PushSnapshot(_infraSnap);
+                else _infraBackup = null;
+                _infraSnap = null;
                 RefreshInfra(false);
-                if (InfSelected() != null && _infraBackup != null) InfAfterChange();
+                if (changed) InfAfterChange();
                 e.Use();
             }
         }

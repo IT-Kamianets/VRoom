@@ -54,6 +54,7 @@ namespace VRoom
         TMP_Text _toast, _bottomName, _bottomSub, _bottomArea, _bottomWalls, _bottomUpdated;
         Button _undoButton, _redoButton;
         readonly List<Button> _tabButtons = new List<Button>();
+        int _railClicks;   // how many times a rail button was pressed (the tutorial waits for a press)
         readonly List<Button> _railButtons = new List<Button>();
         readonly List<Button> _toolbarButtons = new List<Button>();
 
@@ -232,6 +233,7 @@ namespace VRoom
 
             UpdateFurnitureMenu();
             UpdateWarnDialog();
+            UpdateCoach();
 
             if (_b.Ready)
             {
@@ -286,7 +288,7 @@ namespace VRoom
             if (cam == null || _canvas == null) return;
             float k = _canvas.scaleFactor;
             float x0 = SideWidth * k / Screen.width;
-            float x1 = 1f - RightW * k / Screen.width;
+            float x1 = 1f - (RightW + (_coachRoot != null ? CoachDock : 0f)) * k / Screen.width;
             float y0 = BottomH * k / Screen.height;
             float y1 = 1f - (TopH + ToolbarH) * k / Screen.height;
             var r = new Rect(x0, y0, Mathf.Max(0.05f, x1 - x0), Mathf.Max(0.05f, y1 - y0));
@@ -526,6 +528,14 @@ namespace VRoom
                 _tabButtons.Add(IconButton(tabs, TabIcons[i], 60f, PanelHi, Muted, () => OnTab(index)));
             }
 
+            // the light bulb: a step-by-step guide to the program
+            var bulbButton = IconButton(bar, "bulb", 60f, new Color(1f, 0.90f, 0.55f), new Color(0.55f, 0.35f, 0f), () => { if (_coachRoot != null) StopCoach(); else StartCoach(); });
+            var bulbRect = bulbButton.GetComponent<RectTransform>();
+            bulbRect.anchorMin = bulbRect.anchorMax = new Vector2(0f, 0.5f);
+            bulbRect.pivot = new Vector2(0f, 0.5f);
+            bulbRect.anchoredPosition = new Vector2(540f, 0f);
+            bulbRect.sizeDelta = new Vector2(60f, 60f);
+
             // right side: undo and save, and the account circle
             var right = MakeRect("Right", bar, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-640f, -30f), new Vector2(-24f, 30f));
             var rl = right.gameObject.AddComponent<HorizontalLayoutGroup>();
@@ -668,7 +678,7 @@ namespace VRoom
             for (int i = 0; i < RailPages[_tab].Length; i++)
             {
                 int index = i;
-                var b = Btn(_railColumn, "", 128f, Bg, TextC, () => RailClick(RailPages[_tab][index]), 20f, FontStyles.Normal);
+                var b = Btn(_railColumn, "", 128f, Bg, TextC, () => { _railClicks++; RailClick(RailPages[_tab][index]); }, 20f, FontStyles.Normal);
                 var icon = MakeRect("Icon", b.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-22f, -64f), new Vector2(22f, -20f));
                 var im = icon.gameObject.AddComponent<Image>();
                 im.sprite = Icon(RailIcons[_tab][i]);
@@ -1840,6 +1850,14 @@ namespace VRoom
                     segs.Add(new[] { new Vector2(48f - dir * 30f, 48f), tip });
                     segs.Add(new[] { tip, tip + new Vector2(-dir * 20f, 20f) });
                     segs.Add(new[] { tip, tip + new Vector2(-dir * 20f, -20f) });
+                    break;
+                case "bulb":
+                    rings.Add(new Vector3(48f, 58f, 22f));
+                    segs.Add(new[] { new Vector2(38f, 36f), new Vector2(38f, 24f) });
+                    segs.Add(new[] { new Vector2(58f, 36f), new Vector2(58f, 24f) });
+                    segs.Add(new[] { new Vector2(36f, 24f), new Vector2(60f, 24f) });
+                    segs.Add(new[] { new Vector2(40f, 15f), new Vector2(56f, 15f) });
+                    segs.Add(new[] { new Vector2(44f, 7f), new Vector2(52f, 7f) });
                     break;
                 case "sun":
                     rings.Add(new Vector3(48f, 48f, 14f));

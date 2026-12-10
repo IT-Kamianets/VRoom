@@ -15,6 +15,9 @@ namespace VRoom
         /// <summary>While a dialog is open the plan numbers and handles (drawn on top of everything) are hidden.</summary>
         public bool HideGuiOverlay { get; set; }
 
+        /// <summary>Drawn last, above the plan and its labels (the editor screen puts the tutorial bubble here).</summary>
+        public System.Action OverlayGui;
+
         /// <summary>The shell tells whether the pointer is over one of its panels, so clicks do not reach the scene behind them.</summary>
         public System.Func<bool> PointerOverUi;
 
@@ -31,6 +34,23 @@ namespace VRoom
         }
 
         // ---------------------------------------------------------------- reading the state
+
+        /// <summary>True once the tutorial was offered for the open project (it is offered once per project, the first time it is opened empty).</summary>
+        public bool CoachSeen => Ready && _projects[_cur].coachSeen;
+        public void MarkCoachSeen() { if (!Ready) return; _projects[_cur].coachSeen = true; Save(); }
+        /// <summary>The corners of the box around the plan (world, x and z), for the tutorial to point at places of the plan.</summary>
+        public bool PlanBounds(out Vector2 min, out Vector2 max)
+        {
+            min = max = Vector2.zero;
+            if (_walls.Count == 0) return false;
+            var pts = Points();
+            min = max = pts[0];
+            foreach (var p in pts) { min = Vector2.Min(min, p); max = Vector2.Max(max, p); }
+            return true;
+        }
+
+        /// <summary>Where a point of the plan is on the screen, in pixels from the top left (the 2D plan, the main camera).</summary>
+        public Vector2 PlanGui(Vector2 world) => Camera.main != null ? WorldToGui(Camera.main, world) : Vector2.zero;
 
         public bool Ready => _cur >= 0 && _cur < _projects.Count;
         public string ProjectName => Ready ? _projects[_cur].name : "";

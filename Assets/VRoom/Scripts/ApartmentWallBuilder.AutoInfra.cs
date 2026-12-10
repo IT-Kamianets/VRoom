@@ -79,6 +79,7 @@ namespace VRoom
         public string AutoInfrastructure()
         {
             if (!_closed || _gState == null || _rooms.Count == 0) return "Спочатку накресліть замкнений контур і стіни квартири.";
+            PushUndo();
             _infraMode = 1;
             for (int i = 0; i < _utilities.Length; i++) _utilities[i] = true;
             _infraSel = -1;
@@ -90,6 +91,7 @@ namespace VRoom
 
         public void ClearInfrastructure()
         {
+            PushUndo();
             _infraMode = 2;
             _infra.Clear();
             _infraSel = -1;

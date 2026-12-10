@@ -23,7 +23,14 @@ namespace VRoom
         /// example "крісло|armchair"); the first catalog model whose title or category contains one of them is used.
         /// The piece goes to the nearest free place around (x, z), or the middle of the apartment when there is no point.
         /// </summary>
-        public async void RemotePlace(string query, bool hasPoint, float x, float z, float angle)
+        public void RemotePlace(string query, bool hasPoint, float x, float z, float angle) => RemotePlaceAt(query, "", "", hasPoint, x, z, angle, true);
+
+        /// <summary>
+        /// Like <see cref="RemotePlace"/>, but understands the plan: <paramref name="room"/> is the name of a room ("Коридор", "kitchen";
+        /// spellings and typos are forgiven) and <paramref name="near"/> says where in it: near a window, a door, a wall, a corner or
+        /// the middle. The piece stays in that room, clear of doors, and turns its front to the room when it stands by a wall.
+        /// </summary>
+        public async void RemotePlaceAt(string query, string room, string near, bool hasPoint, float x, float z, float angle, bool hasAngle)
         {
             if (RemoteStatus == "working") { return; }
             RemoteStatus = "working";
@@ -36,18 +43,38 @@ namespace VRoom
                 if (_remoteCatalog == null) _remoteCatalog = await AssetraCatalog.LoadAsync();
                 if (this == null) return;
 
-                var item = FindCatalogItem(query);
+                var item = FindCatalogItem(query, out var instead);
                 if (item == null) { RemoteStatus = "error: У каталозі немає моделі за запитом «" + query + "»."; return; }
+                var note = instead == null ? "" : " («" + instead + "» у каталозі немає, тому поставлено найближче.)";
+
+                // Where it goes is decided before the model is loaded, so a wrong room name costs nothing.
+                int roomIndex = -1;
+                string where = "";
+                var targets = new List<RemoteTarget>();
+                if (!hasPoint)
+                {
+                    var problem = PlanTargets(room, near, out roomIndex, targets, out where);
+                    if (problem != null) { RemoteStatus = "error: " + problem; return; }
+                }
 
                 var piece = await LoadPiece(item.Title, item.PlayUrl);
                 if (this == null || piece == null) return;
 
-                var middle = hasPoint ? new Vector2(x, z) : Middle();
-                if (!FindSpot(piece, middle, angle, out var reason))
+                string reason = "";
+                bool placed = false;
+                if (hasPoint) placed = FindSpot(piece, new Vector2(x, z), angle, out reason);
+                else
+                {
+                    foreach (var target in targets)
+                        if (FindSpot(piece, target.point, hasAngle ? angle : target.yaw, out reason, roomIndex, 2)) { placed = true; break; }
+                    if (!placed) placed = FindSpot(piece, roomIndex >= 0 ? _rooms[roomIndex].point : Middle(), hasAngle ? angle : 0f, out reason, roomIndex, 40);
+                }
+
+                if (!placed)
                 {
                     _info.Remove(piece);
                     Destroy(piece);
-                    RemoteStatus = "error: Немає вільного місця для «" + item.Title + "»: " + reason;
+                    RemoteStatus = "error: Немає вільного місця для «" + item.Title + "»" + (where.Length > 0 ? " " + where : "") + ": " + reason;
                     return;
                 }
 
@@ -57,7 +84,7 @@ namespace VRoom
                 _error = false;
                 _message = "«" + item.Title + "» поставлено командою з чату.";
                 var p = piece.transform.position;
-                RemoteStatus = "ok: «" + item.Title + "» стоїть у точці (" + p.x.ToString("0.00", CultureInfo.InvariantCulture) + ", " + p.z.ToString("0.00", CultureInfo.InvariantCulture) + ").";
+                RemoteStatus = "ok: «" + item.Title + "» стоїть у точці (" + p.x.ToString("0.00", CultureInfo.InvariantCulture) + ", " + p.z.ToString("0.00", CultureInfo.InvariantCulture) + ")" + (where.Length > 0 ? ", " + where : "") + "." + note;
                 Version++;
             }
             catch (Exception exception)
@@ -69,12 +96,11 @@ namespace VRoom
         /// <summary>Removes the last placed piece whose title contains one of the words (separated by |).</summary>
         public void RemoteRemove(string query)
         {
-            var words = Words(query);
             for (int i = _furniture.Count - 1; i >= 0; i--)
             {
                 var piece = _furniture[i];
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
-                if (!Matches(info.Title, words)) continue;
+                if (!TitleFits(info.Title, query)) continue;
                 DeleteFurniture(piece);
                 RemoteStatus = "ok: «" + info.Title + "» видалено.";
                 return;
@@ -101,10 +127,7 @@ namespace VRoom
         /// <summary>Opens the project whose name is (or contains) <paramref name="name"/>.</summary>
         public void RemoteOpenProject(string name)
         {
-            var wanted = (name ?? "").Trim().ToLowerInvariant();
-            int found = -1;
-            for (int i = 0; i < _projects.Count && found < 0; i++) if (_projects[i].name.ToLowerInvariant() == wanted) found = i;
-            for (int i = 0; i < _projects.Count && found < 0; i++) if (wanted.Length > 0 && _projects[i].name.ToLowerInvariant().Contains(wanted)) found = i;
+            int found = FindProjectIndex(name);
             if (found < 0) { RemoteStatus = "error: Проекту «" + name + "» немає."; return; }
             OpenProjectAt(found);
             RemoteStatus = "ok: Відкрито проект «" + _projects[found].name + "».";
@@ -116,6 +139,19 @@ namespace VRoom
             if (!Ready) return "Проект не відкрито.";
             var text = new StringBuilder();
             text.Append("Проект «").Append(ProjectName).Append("»: стін ").Append(_walls.Count).Append(", меблів ").Append(_furniture.Count).Append('.');
+            PrepareInfra();
+            if (_gState != null && _rooms.Count > 0)
+            {
+                text.Append("\nКімнати: ");
+                for (int r = 0; r < _rooms.Count; r++)
+                {
+                    int windows = 0, doors = 0;
+                    foreach (var d in _iDoors) if (d.ra == r || d.rb == r) { if (d.window) windows++; else doors++; }
+                    if (r > 0) text.Append("; ");
+                    text.Append(NameOf(r)).Append(" (").Append(_rooms[r].area.ToString("0.0", CultureInfo.InvariantCulture)).Append(" м², вікон ").Append(windows).Append(", дверей ").Append(doors).Append(')');
+                }
+            }
+
             foreach (var piece in _furniture)
             {
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
@@ -147,12 +183,270 @@ namespace VRoom
             return false;
         }
 
-        AssetraCatalog.Item FindCatalogItem(string query)
+        // What the user may call a piece (any spelling, a typo, Russian, English): the beginnings of these words lead to the word
+        // that the catalog titles use ("target"). A target also matches the endings of the title word, up to "extra" letters.
+        // "instead" is a piece the catalog does not have: the target is the closest one, and the answer says so.
+        struct RemoteKind
+        {
+            public string[] Triggers; public string Target; public int Extra; public string Instead;
+            public RemoteKind(string target, int extra, string instead, params string[] triggers) { Triggers = triggers; Target = target; Extra = extra; Instead = instead; }
+        }
+
+        static readonly RemoteKind[] RemoteKinds =
+        {
+            new RemoteKind("крісл", 2, null, "крисл", "кресл", "armchair", "fotel", "kreslo", "krisl"),
+            new RemoteKind("крісл", 2, "диван", "диван", "софа", "sofa", "couch", "divan"),
+            new RemoteKind("стілець", 1, null, "стилец", "стул", "chair", "stilec", "stul"),
+            new RemoteKind("стіл", 2, null, "стил", "стол", "table", "desk", "stil", "stol"),
+            new RemoteKind("ліжк", 2, null, "лижк", "кроват", "ліжк", "bed", "lizhk", "krovat"),
+            new RemoteKind("шаф", 3, null, "шаф", "wardrobe", "closet", "cupboard", "shaf"),
+            new RemoteKind("тумб", 6, null, "тумб", "nightstand", "bedside", "tumb"),
+            new RemoteKind("холодильник", 3, null, "холодил", "холодыл", "холодиль", "fridge", "refrigerator", "holod"),
+            new RemoteKind("кухонн", 1, null, "кухн", "мийк", "мойк", "sink", "kitchen"),
+        };
+
+        // Makes spellings alike: і/и/ы/ї, е/є/ё, no apostrophes and signs, lower case.
+        static string Fold(string text)
+        {
+            var sb = new StringBuilder();
+            foreach (var c0 in (text ?? "").ToLowerInvariant())
+            {
+                var c = c0;
+                if (c == 'і' || c == 'ї' || c == 'ы') c = 'и';
+                else if (c == 'ё' || c == 'є') c = 'е';
+                else if (c == 'ъ' || c == 'ь' || c == '\'' || c == '’' || c == '`' || c == 'ʼ') continue;
+                if (char.IsLetterOrDigit(c)) sb.Append(c); else sb.Append(' ');
+            }
+
+            return sb.ToString();
+        }
+
+        // Distance in typed letters (insert, delete, change), to forgive a typo.
+        static int RemoteDistance(string a, string b)
+        {
+            var d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                    d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            return d[a.Length, b.Length];
+        }
+
+        static bool TitleHasWord(string title, string target, int extra)
+        {
+            var wanted = Fold(target).Trim();
+            foreach (var token in Fold(title).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                if (token.StartsWith(wanted, StringComparison.Ordinal) && token.Length - wanted.Length <= extra) return true;
+            return false;
+        }
+
+        AssetraCatalog.Item FindCatalogItem(string query) => FindCatalogItem(query, out _);
+
+        // Does this title fit the words of the query, with the same forgiveness as the catalog search?
+        static bool TitleFits(string title, string query)
         {
             var words = Words(query);
+            foreach (var word in words)
+            {
+                var w = Fold(word).Trim();
+                if (w.Length == 0) continue;
+                foreach (var kind in RemoteKinds)
+                {
+                    foreach (var trigger in kind.Triggers)
+                    {
+                        var t = Fold(trigger).Trim();
+                        bool hit = w.StartsWith(t, StringComparison.Ordinal) || (w.Length >= t.Length && t.Length >= 4 && RemoteDistance(w.Substring(0, t.Length), t) <= (t.Length >= 6 ? 2 : 1));
+                        if (hit && TitleHasWord(title, kind.Target, kind.Extra)) return true;
+                    }
+                }
+
+                foreach (var token in Fold(title).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                    if (token.StartsWith(w, StringComparison.Ordinal) || (w.Length >= 4 && token.Length >= 4 && RemoteDistance(w, token) <= 2)) return true;
+            }
+
+            return false;
+        }
+
+        // The index of the project whose name is, contains or nearly is the wanted name (spelling and typos forgiven), or -1.
+        int FindProjectIndex(string name)
+        {
+            var wanted = Fold(name).Trim();
+            if (wanted.Length == 0) return -1;
+            for (int i = 0; i < _projects.Count; i++) if (Fold(_projects[i].name).Trim() == wanted) return i;
+            for (int i = 0; i < _projects.Count; i++) if (Fold(_projects[i].name).Contains(wanted)) return i;
+            int best = -1, bestDistance = int.MaxValue;
+            for (int i = 0; i < _projects.Count; i++)
+            {
+                var d = RemoteDistance(wanted, Fold(_projects[i].name).Trim());
+                if (d < bestDistance) { bestDistance = d; best = i; }
+            }
+
+            return bestDistance <= Math.Max(1, wanted.Length / 4) ? best : -1;
+        }
+
+        /// <summary>
+        /// The catalog model for the words in <paramref name="query"/>, forgiving spellings, typos, Russian and English words.
+        /// <paramref name="instead"/> is the name of the piece the user asked for when the catalog has only a close one.
+        /// </summary>
+        AssetraCatalog.Item FindCatalogItem(string query, out string instead)
+        {
+            instead = null;
+            var words = Words(query);
             if (words.Length == 0) return null;
+
+            // 1. The word is, or begins like, a known name of a piece (a typo is forgiven by the distance to the name).
+            foreach (var word in words)
+            {
+                var w = Fold(word).Trim();
+                if (w.Length == 0) continue;
+                foreach (var kind in RemoteKinds)
+                {
+                    bool hit = false;
+                    foreach (var trigger in kind.Triggers)
+                    {
+                        var t = Fold(trigger).Trim();
+                        if (w.StartsWith(t, StringComparison.Ordinal) || (w.Length >= t.Length && t.Length >= 4 && RemoteDistance(w.Substring(0, t.Length), t) <= (t.Length >= 6 ? 2 : 1))) { hit = true; break; }
+                    }
+
+                    if (!hit) continue;
+                    foreach (var item in _remoteCatalog)
+                        if (TitleHasWord(item.Title, kind.Target, kind.Extra)) { instead = kind.Instead; return item; }
+                }
+            }
+
+            // 2. The words as they are, in the title or in the category.
             foreach (var item in _remoteCatalog) if (Matches(item.Title, words)) return item;
             foreach (var item in _remoteCatalog) if (Matches(item.Category, words)) return item;
+
+            // 3. A typo in a word of a title.
+            foreach (var word in words)
+            {
+                var w = Fold(word).Trim();
+                if (w.Length < 4) continue;
+                foreach (var item in _remoteCatalog)
+                    foreach (var token in Fold(item.Title).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                        if (token.Length >= 4 && RemoteDistance(w, token) <= 2) return item;
+            }
+
+            return null;
+        }
+
+        struct RemoteTarget { public Vector2 point; public float yaw; public float score; }
+
+        // Other names for the rooms (any spelling, Russian, English): the beginnings of the words, folded like Fold does.
+        static readonly string[][] RemoteRoomNames =
+        {
+            new[] { "коридор", "corridor", "hall", "прихож", "передпок", "передн", "хол" },
+            new[] { "зал", "living", "гостин", "вітальн", "витальн", "лівінг" },
+            new[] { "кухн", "kitchen" },
+            new[] { "спальн", "bedroom", "кімнат", "комнат", "room" },
+            new[] { "ван", "bath", "санвуз", "туалет", "душ", "wc" },
+            new[] { "балкон", "balcony", "лоджі", "лоджи" },
+        };
+
+        string RemoteRoomNamesText()
+        {
+            var names = new List<string>();
+            for (int i = 0; i < _rooms.Count; i++) names.Add("«" + NameOf(i) + "»");
+            return string.Join(", ", names);
+        }
+
+        // The index of the room the words mean (its name, a part of it, a typo, another name for it), or -1.
+        int FindRoomIndex(string name)
+        {
+            var wanted = Fold(name).Trim();
+            if (wanted.Length == 0) return -1;
+            for (int i = 0; i < _rooms.Count; i++) if (Fold(NameOf(i)).Trim() == wanted) return i;
+            for (int i = 0; i < _rooms.Count; i++) if (Fold(NameOf(i)).Contains(wanted)) return i;
+            foreach (var group in RemoteRoomNames)
+            {
+                bool asked = false;
+                foreach (var trigger in group) if (wanted.StartsWith(Fold(trigger).Trim(), StringComparison.Ordinal)) { asked = true; break; }
+                if (!asked) continue;
+                for (int i = 0; i < _rooms.Count; i++)
+                    foreach (var trigger in group) if (Fold(NameOf(i)).Contains(Fold(trigger).Trim())) return i;
+            }
+
+            int best = -1, bestDistance = int.MaxValue;
+            for (int i = 0; i < _rooms.Count; i++)
+            {
+                var d = RemoteDistance(wanted, Fold(NameOf(i)).Trim());
+                if (d < bestDistance) { bestDistance = d; best = i; }
+            }
+
+            return bestDistance <= Math.Max(1, wanted.Length / 4) ? best : -1;
+        }
+
+        float RemoteDistanceToOpening(Vector2 p, int room, bool window)
+        {
+            float m = 99f;
+            foreach (var d in _iDoors) if (d.window == window && (d.ra == room || d.rb == room)) m = Mathf.Min(m, DistanceToSegment(p, d.a, d.b));
+            return m;
+        }
+
+        // Turns "Коридор" + "біля вікна" into places to try, best first. Returns the problem to tell the user, or null.
+        string PlanTargets(string room, string near, out int roomIndex, List<RemoteTarget> targets, out string where)
+        {
+            roomIndex = -1;
+            where = "";
+            PrepareInfra();
+            if (_gState == null || _rooms.Count == 0) return null;   // no rooms on the plan: the middle of the apartment
+
+            if (!string.IsNullOrWhiteSpace(room))
+            {
+                roomIndex = FindRoomIndex(room);
+                if (roomIndex < 0) return "Кімнати «" + room.Trim() + "» немає. На плані: " + RemoteRoomNamesText() + ".";
+                where = "у кімнаті «" + NameOf(roomIndex) + "»";
+            }
+
+            var n = Fold(near);
+            string mode = "";
+            if (n.Contains("викн") || n.Contains("окн") || n.Contains("window")) mode = "window";
+            else if (n.Contains("двер") || n.Contains("door")) mode = "door";
+            else if (n.Contains("кут") || n.Contains("угол") || n.Contains("corner")) mode = "corner";
+            else if (n.Contains("центр") || n.Contains("середин") || n.Contains("middle") || n.Contains("center")) mode = "center";
+            else if (n.Contains("стин") || n.Contains("стен") || n.Contains("wall")) mode = "wall";
+            if (mode.Length == 0 && roomIndex < 0) return null;   // no wish: the middle of the apartment
+            if (mode.Length == 0) mode = "center";
+
+            var rooms = new List<int>();
+            if (roomIndex >= 0) rooms.Add(roomIndex); else for (int r = 0; r < _rooms.Count; r++) rooms.Add(r);
+
+            foreach (int r in rooms)
+            {
+                if (mode == "center") { targets.Add(new RemoteTarget { point = _rooms[r].point, yaw = 0f, score = 0f }); continue; }
+                if ((mode == "window" || mode == "door") && RemoteDistanceToOpening(_rooms[r].point, r, mode == "window") > 90f) continue;
+
+                foreach (var s in _iSpots[r])
+                {
+                    float score;
+                    float toDoor = RemoteDistanceToOpening(s.p, r, false);
+                    if (mode == "window") score = RemoteDistanceToOpening(s.p, r, true) + (toDoor < 0.8f ? 5f : 0f);
+                    else if (mode == "door") score = Mathf.Abs(toDoor - 1.2f) + (toDoor < 0.8f ? 5f : 0f);
+                    else if (mode == "corner") score = (s.corner ? 0f : 3f) + (toDoor < 0.8f ? 5f : 0f);
+                    else score = toDoor < 0.8f ? 5f : 0f;
+                    targets.Add(new RemoteTarget { point = s.p + s.n * 0.45f, yaw = Mathf.Atan2(s.n.x, s.n.y) * Mathf.Rad2Deg, score = score });
+                }
+            }
+
+            if ((mode == "window" || mode == "door") && targets.Count == 0)
+                return (roomIndex >= 0 ? "У кімнаті «" + NameOf(roomIndex) + "»" : "У квартирі") + (mode == "window" ? " немає вікон." : " немає дверей.");
+
+            targets.Sort((a, b) => a.score.CompareTo(b.score));
+            var kept = new List<RemoteTarget>();
+            foreach (var t in targets)
+            {
+                bool far = true;
+                foreach (var k in kept) if ((k.point - t.point).sqrMagnitude < 0.09f) { far = false; break; }
+                if (far) kept.Add(t);
+                if (kept.Count >= 30) break;
+            }
+
+            targets.Clear();
+            targets.AddRange(kept);
+            var phrase = mode == "window" ? "біля вікна" : mode == "door" ? "біля дверей" : mode == "corner" ? "у куті" : mode == "wall" ? "біля стіни" : "посередині";
+            where = where.Length > 0 ? where + " " + phrase : phrase;
             return null;
         }
 
@@ -166,17 +460,18 @@ namespace VRoom
         }
 
         // Looks for a place around the wanted point, ring after ring, where the piece may stand.
-        bool FindSpot(GameObject piece, Vector2 around, float angle, out string reason)
+        bool FindSpot(GameObject piece, Vector2 around, float angle, out string reason, int room = -1, int maxRing = 40)
         {
             reason = "";
             const float step = 0.25f;
-            for (int ring = 0; ring <= 40; ring++)
+            for (int ring = 0; ring <= maxRing; ring++)
             {
                 int count = ring == 0 ? 1 : ring * 8;
                 for (int i = 0; i < count; i++)
                 {
                     float turn = Mathf.PI * 2f * i / count;
                     var spot = around + new Vector2(Mathf.Cos(turn), Mathf.Sin(turn)) * (ring * step);
+                    if (room >= 0 && RoomAtPoint(spot) != room) continue;
                     piece.transform.SetPositionAndRotation(new Vector3(spot.x, 0f, spot.y), Quaternion.Euler(0f, angle, 0f));
                     if (CanStand(piece, out reason)) return true;
                 }

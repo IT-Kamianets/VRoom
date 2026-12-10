@@ -21,7 +21,7 @@ namespace VRoom
 
         [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
-        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); }
+        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; }
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
@@ -54,6 +54,7 @@ namespace VRoom
 
         void Save()
         {
+            if (VrMode) return;   // the VR version keeps no project files
             try
             {
                 if (_cur >= 0 && _cur < _projects.Count)
@@ -65,6 +66,8 @@ namespace VRoom
                     _projects[_cur].h0 = _h0;
                     _projects[_cur].inner = _inner;
                     _projects[_cur].rooms = _roomLabels;
+                    _projects[_cur].infra = _infra;
+                    _projects[_cur].infraMode = _infraMode;
                     if (!FurnitureLoading) _projects[_cur].furniture = CollectFurniture();   // while pieces are still being restored the saved list stays as it is
                 }
                 // an empty draft ("continue without a project") is not written to the file until something is built in it
@@ -129,6 +132,13 @@ namespace VRoom
             _h0 = _projects[index].h0;
             _inner = new List<Inner>(_projects[index].inner ?? new List<Inner>());
             _roomLabels = new List<RoomLabel>(_projects[index].rooms ?? new List<RoomLabel>());
+            _infra = new List<InfraItem>(_projects[index].infra ?? new List<InfraItem>());
+            _infraMode = _projects[index].infraMode;
+            _infraNextId = 1;
+            foreach (var item in _infra) _infraNextId = Mathf.Max(_infraNextId, item.id + 1);
+            _infraEditNet = -1;
+            _infraSel = -1;
+            _infraAdding = null;
             _roomEdit = -1;
             _selInner = -1;
             _drawInner = false;
@@ -260,13 +270,16 @@ namespace VRoom
 
         void OnGUI()
         {
+            if (VrMode) return;   // the headset has no window
             InitStyles();
             if (HideGuiOverlay) return;   // a dialog of the editor screen is open: nothing may be drawn over it
             PlacementGUI();           // a piece of furniture carried by the mouse
+            if (Event.current.type != EventType.Repaint) InfraGUI();   // clicks and drags on the pieces of the networks
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels
             ModesGUI();               // mouse and keys of god mode and walking
             HistoryKeys();            // Ctrl+Z and Ctrl+Y
             OpeningKeys();            // Escape leaves the tool, Delete removes the selected door or window
+            if (Event.current.type == EventType.Repaint) InfraGUI();   // the handles of the pieces are drawn above everything
             if (UseShell) return;     // the editor screen (EditorShell) replaces this window and the side bar
             float s = Screen.height / 900f;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
@@ -459,7 +472,7 @@ namespace VRoom
             BuildFittings();
             DestroyNetworks();
             ApplyLayerView();
-            if (Dragging) return;   // the camera stays still while dragging
+            if (Dragging || VrMode) return;   // the camera stays still while dragging (and in VR the headset owns it)
             if (_plan2D) FramePlan(pts);
             else if (_camMode == CamMode.Overview) FrameCamera(pts);
             else if (_camMode == CamMode.God) FitGod(pts);
@@ -468,6 +481,7 @@ namespace VRoom
         void Start()
         {
             CreateBackdrop();
+            if (VrMode) { StartVrDemo(); return; }
             Load();
         }
 

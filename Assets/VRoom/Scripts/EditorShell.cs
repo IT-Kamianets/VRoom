@@ -14,7 +14,7 @@ namespace VRoom
     /// right and a bar with the project's numbers at the bottom. It is built here from code with uGUI and drives the
     /// <see cref="ApartmentWallBuilder"/> through its public API; the camera is squeezed into the middle area.
     /// </summary>
-    public class EditorShell : MonoBehaviour
+    public partial class EditorShell : MonoBehaviour
     {
         // sizes in reference pixels (the canvas scales from 1920 x 1080)
         const float TopH = 88f, BottomH = 70f, RailW = 120f, LeftW = 360f, RightW = 0f, ToolbarH = 0f;
@@ -231,6 +231,7 @@ namespace VRoom
             }
 
             UpdateFurnitureMenu();
+            UpdateWarnDialog();
 
             if (_b.Ready)
             {
@@ -506,6 +507,11 @@ namespace VRoom
             title.rectTransform.pivot = new Vector2(0f, 0.5f);
             title.rectTransform.anchoredPosition = new Vector2(100f, 0f);
             title.rectTransform.sizeDelta = new Vector2(200f, 60f);
+            // the logo and the name lead back to the project list
+            var home = MakeRect("Home", bar, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(20f, -32f), new Vector2(310f, 32f));
+            var homeImg = home.gameObject.AddComponent<Image>();
+            homeImg.color = new Color(0f, 0f, 0f, 0f);
+            home.gameObject.AddComponent<Button>().onClick.AddListener(() => OnHome?.Invoke());
 
             var tabs = MakeRect("Tabs", bar, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(330f, -30f), new Vector2(330f + TabNames.Length * 90f + (TabNames.Length - 1) * 12f, 30f));
             var layout = tabs.gameObject.AddComponent<HorizontalLayoutGroup>();
@@ -559,6 +565,7 @@ namespace VRoom
         string _userName = "", _userEmail = "";
 
         /// <summary>Set by the start screens: sign out, and delete the account (null result = done, else a message).</summary>
+        public Action OnHome;
         public Action OnSignOut;
         public Func<System.Threading.Tasks.Task<string>> OnDeleteAccount;
 
@@ -1065,6 +1072,7 @@ namespace VRoom
 
             // what is drawn follows the page: the viewing pages choose the layer view, editing always shows the simple one
             _b.SetLayerView(page == Page.ViewTech || page == Page.EditTech ? 1 : page == Page.ViewEmpty ? 2 : 0);
+            if (page != Page.EditTech) _b.InfraSetEditNet(-1);
 
             if (_b.Ready && _stepProject != null) _b.SetEditStage(page == Page.EditWalls ? _step : 0);
 
@@ -1661,26 +1669,56 @@ namespace VRoom
         void BuildEditTech()
         {
             Title("Інфраструктура");
-            Text(_leftBody, "Усі мережі за один клік: програма розставить їх за планом і назвами кімнат та правилами (щит у коридорі, розетки не ближче 0.5 м до дверей, стояки у ванній і на кухні, радіатори під вікнами, газ лише на кухні).", 19f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 150f);
-            Btn(_leftBody, _b.AutoInfraOn ? "Прокласти заново" : "Прокласти все автоматично", 64f, Accent, Color.white, () =>
+            Text(_leftBody, "Усі мережі за один клік — за планом, назвами кімнат і правилами. Далі кожну можна змінити вручну.", 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 72f);
+            Btn(_leftBody, _b.AutoInfraOn ? "Прокласти заново" : "Прокласти все автоматично", 56f, Accent, Color.white, () =>
             {
                 ShowToast(_b.AutoInfrastructure());
                 BuildLeft();
-            }, 21f);
-            if (_b.AutoInfraOn) Btn(_leftBody, "Прибрати мережі", 52f, PanelHi, TextC, () => { _b.ClearInfrastructure(); BuildLeft(); }, 19f);
-            Spacer(_leftBody, 8f);
-            Text(_leftBody, "Або оберіть мережу, яку будете прокладати вручну.", 21f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 60f);
+            }, 20f);
+            if (_b.AutoInfraOn) Btn(_leftBody, "Прибрати мережі", 40f, PanelHi, TextC, () => { _b.ClearInfrastructure(); BuildLeft(); }, 17f);
+
+            Text(_leftBody, "Редагувати секцію:", 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 28f);
             for (int i = 0; i < UtilityNames.Length; i++)
             {
                 int index = i;
-                bool on = _editUtility == i;
-                Btn(_leftBody, UtilityNames[i], 58f, on ? AccentDim : PanelHi, on ? Accent : TextC, () =>
+                bool on = _b.InfraEditNet == i;
+                var netColor = ApartmentWallBuilder.UtilityColor(i);
+                Btn(_leftBody, UtilityNames[i], 42f, on ? netColor : Color.Lerp(PanelHi, netColor, 0.35f), on ? Color.white : TextC, () =>
                 {
-                    _editUtility = index;
-                    ShowToast("Прокладання мережі «" + UtilityNames[index] + "» буде наступним етапом.");
-                    BuildLeft();
-                }, 21f);
+                    if (!_b.AutoInfraOn) { ShowToast("Спочатку натисніть «Прокласти все автоматично»."); return; }
+                    _b.InfraSetEditNet(_b.InfraEditNet == index ? -1 : index);
+                }, 17f);
             }
+
+            int net = _b.InfraEditNet;
+            if (net < 0 || !_b.AutoInfraOn) return;
+
+            // adding a piece: the kinds of the section, two in a row
+            Text(_leftBody, "Додати (потім клацніть на плані):", 17f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 26f);
+            var kinds = _b.InfraKindsOf(net);
+            for (int k = 0; k < kinds.Count; k += 2)
+            {
+                var row = Row(_leftBody, 38f, 8f);
+                for (int j = k; j < k + 2 && j < kinds.Count; j++)
+                {
+                    string kind = kinds[j].kind;
+                    bool adding = _b.InfraAddingLabel == kinds[j].label;
+                    Btn(row, kinds[j].label, 38f, adding ? AccentDim : PanelHi, adding ? Accent : TextC, () => _b.InfraBeginAdd(kind), 14f);
+                }
+            }
+
+            if (_b.InfraAddingLabel.Length > 0) Text(_leftBody, "Клацніть на плані або в 3D, щоб поставити: " + _b.InfraAddingLabel + ". Esc — скасувати.", 16f, Accent, FontStyles.Normal, TextAlignmentOptions.Left, 44f);
+            else if (_b.InfraHasSelection)
+            {
+                Text(_leftBody, _b.InfraSelLabel + " · " + _b.InfraSelRoom, 19f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 30f);
+                var hrow = Row(_leftBody, 40f, 8f);
+                Btn(hrow, "Нижче", 40f, PanelHi, TextC, () => _b.InfraAdjustHeight(-0.1f), 15f);
+                Text(hrow, _b.InfraSelHeight.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " м", 18f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 40f);
+                Btn(hrow, "Вище", 40f, PanelHi, TextC, () => _b.InfraAdjustHeight(0.1f), 15f);
+                Btn(_leftBody, "Видалити", 38f, PanelHi, Bad, () => _b.InfraDeleteSelected(), 16f);
+            }
+            else Text(_leftBody, "Клацніть на позначку, щоб вибрати й перетягнути. Висоту можна змінити кнопками.", 16f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 44f);
+
         }
 
         // ---------------------------------------------------------------- the right panel and the bottom bar

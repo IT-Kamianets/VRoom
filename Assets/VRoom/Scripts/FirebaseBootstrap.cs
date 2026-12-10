@@ -35,7 +35,7 @@ namespace VRoom
         }
 
         [Header("Login")]
-        [Tooltip("Show the temporary email login window (IMGUI, PC screen only). The book in the room (LoginBook) offers Google sign-in.")]
+        [Tooltip("Show the temporary email login window (IMGUI, PC screen only).")]
         [SerializeField] private bool showEmailWindow;
 
         private EngineFirebase _firebase;

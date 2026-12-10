@@ -98,6 +98,7 @@ namespace VRoom
         {
             _rooms.Clear();
             _gState = null;
+            _infraPrepared = false;
             if (!_closed || _walls.Count < 3)
             {
                 _roomEdit = -1;

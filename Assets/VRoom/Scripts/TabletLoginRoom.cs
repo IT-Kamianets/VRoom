@@ -282,6 +282,7 @@ namespace VRoom
                 try { if (accountProjects != null) await accountProjects.DeleteByNameAsync(name); } catch (Exception) { }
                 ReturnToStart();   // the open project is gone: back to the start screen
             };
+            shell.OnHome = () => { PlayerPrefs.DeleteKey(LastProjectKey); ReturnToStart(); };
             shell.OnSignOut =() => { PlayerPrefs.DeleteKey(LastProjectKey); bootstrap?.SignOut(); ReturnToLogin(); };
             shell.OnDeleteAccount = async () =>
             {

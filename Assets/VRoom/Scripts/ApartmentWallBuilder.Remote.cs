@@ -32,8 +32,11 @@ namespace VRoom
         /// </summary>
         public async void RemotePlaceAt(string query, string room, string near, bool hasPoint, float x, float z, float angle, bool hasAngle)
         {
-            if (RemoteStatus == "working") { return; }
+            // A command that hangs (no network for the catalog or the model) must not block the next ones for ever.
+            if (RemoteStatus == "working" && Time.realtimeSinceStartup - _remoteStarted < 60f) { return; }
+            _remoteStarted = Time.realtimeSinceStartup;
             RemoteStatus = "working";
+            long mine = ++_remoteRun;
 
             try
             {
@@ -91,22 +94,126 @@ namespace VRoom
             {
                 RemoteStatus = "error: " + exception.Message;
             }
+            finally
+            {
+                // Every way out ends the command: the chat waits for "ok:" or "error:" and would wait for ever on "working".
+                if (mine == _remoteRun && RemoteStatus == "working") RemoteStatus = "error: Команду перервано, спробуйте ще раз.";
+            }
         }
 
+        float _remoteStarted;
+        long _remoteRun;
+
         /// <summary>Removes the last placed piece whose title contains one of the words (separated by |).</summary>
-        public void RemoteRemove(string query)
+        public void RemoteRemove(string query) => RemoteRemoveIn(query, "");
+
+        /// <summary>
+        /// Moves a piece that stands in the apartment: the last one that fits <paramref name="query"/> (in <paramref name="from"/> when
+        /// that room is named, else preferably in the target room) goes to <paramref name="room"/> / <paramref name="near"/> as in
+        /// <see cref="RemotePlaceAt"/>. When there is no free place the piece stays where it was.
+        /// </summary>
+        public void RemoteMoveAt(string query, string from, string room, string near)
         {
+            try
+            {
+                if (!Ready || _walls.Count == 0) { RemoteStatus = "error: Спочатку відкрийте проект і побудуйте стіни квартири."; return; }
+                if (_loadingModel || _carry != null) { RemoteStatus = "error: VRoom зараз займається іншими меблями."; return; }
+                PrepareInfra();
+
+                int fromIndex = -1, toIndex = -1;
+                bool rooms = _gState != null && _rooms.Count > 0;
+                if (!string.IsNullOrWhiteSpace(from))
+                {
+                    fromIndex = rooms ? FindRoomIndex(from) : -1;
+                    if (fromIndex < 0) { RemoteStatus = "error: Кімнати «" + from.Trim() + "» немає. На плані: " + RemoteRoomNamesText() + "."; return; }
+                }
+
+                var targets = new List<RemoteTarget>();
+                var problem = PlanTargets(room, near, out toIndex, targets, out var where);
+                if (problem != null) { RemoteStatus = "error: " + problem; return; }
+
+                GameObject chosen = null;
+                for (int pass = 0; pass < 2 && chosen == null; pass++)
+                {
+                    for (int i = _furniture.Count - 1; i >= 0; i--)
+                    {
+                        var piece = _furniture[i];
+                        if (piece == null || !_info.TryGetValue(piece, out var info) || !TitleFits(info.Title, query)) continue;
+                        int at = rooms ? RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) : -1;
+                        if (fromIndex >= 0 && at != fromIndex) continue;
+                        if (fromIndex < 0 && pass == 0 && toIndex >= 0 && at != toIndex) continue;   // first look in the target room
+                        chosen = piece;
+                        break;
+                    }
+                }
+
+                if (chosen == null) { RemoteStatus = "error: Серед меблів" + (fromIndex >= 0 ? " у кімнаті «" + NameOf(fromIndex) + "»" : "") + " немає «" + query + "»."; return; }
+
+                var oldPosition = chosen.transform.position;
+                var oldRotation = chosen.transform.rotation;
+                bool placed = false;
+                string reason = "";
+                foreach (var target in targets)
+                    if (FindSpot(chosen, target.point, target.yaw, out reason, toIndex, 2)) { placed = true; break; }
+                if (!placed) placed = FindSpot(chosen, toIndex >= 0 ? _rooms[toIndex].point : Middle(), oldRotation.eulerAngles.y, out reason, toIndex, 40);
+
+                if (!placed)
+                {
+                    chosen.transform.SetPositionAndRotation(oldPosition, oldRotation);
+                    RemoteStatus = "error: Немає вільного місця " + where + ": " + reason + " Меблі лишились де були.";
+                    return;
+                }
+
+                var newPosition = chosen.transform.position;
+                chosen.transform.SetPositionAndRotation(oldPosition, oldRotation);   // PushUndo remembers the old place
+                PushUndo();
+                chosen.transform.SetPositionAndRotation(newPosition, Quaternion.Euler(0f, chosen.transform.eulerAngles.y, 0f));
+                Save();
+                _error = false;
+                _message = "Меблі переміщено командою з чату.";
+                RemoteStatus = "ok: «" + _info[chosen].Title + "» переміщено в точку (" + newPosition.x.ToString("0.00", CultureInfo.InvariantCulture) + ", " + newPosition.z.ToString("0.00", CultureInfo.InvariantCulture) + ")" + (where.Length > 0 ? ", " + where : "") + ".";
+                Version++;
+            }
+            catch (Exception exception)
+            {
+                RemoteStatus = "error: " + exception.Message;
+            }
+        }
+
+        /// <summary>Makes sure the project with this name (spelling forgiven) is the open one; opens it when it is not.</summary>
+        public void RemoteEnsureProject(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) { RemoteStatus = "ok: "; return; }
+            int found = FindProjectIndex(name);
+            if (found < 0) { RemoteStatus = "error: Проекту «" + name + "» немає."; return; }
+            if (found != _cur) OpenProjectAt(found);
+            RemoteStatus = "ok: Відкрито проект «" + _projects[found].name + "».";
+        }
+
+        /// <summary>Removes the last placed piece that fits the words; with a room only a piece that stands in that room.</summary>
+        public void RemoteRemoveIn(string query, string room)
+        {
+            int roomIndex = -1;
+            if (!string.IsNullOrWhiteSpace(room))
+            {
+                PrepareInfra();
+                if (_gState == null || _rooms.Count == 0) { RemoteStatus = "error: На плані немає кімнат."; return; }
+                roomIndex = FindRoomIndex(room);
+                if (roomIndex < 0) { RemoteStatus = "error: Кімнати «" + room.Trim() + "» немає. На плані: " + RemoteRoomNamesText() + "."; return; }
+            }
+
             for (int i = _furniture.Count - 1; i >= 0; i--)
             {
                 var piece = _furniture[i];
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
                 if (!TitleFits(info.Title, query)) continue;
+                if (roomIndex >= 0 && RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) != roomIndex) continue;
                 DeleteFurniture(piece);
                 RemoteStatus = "ok: «" + info.Title + "» видалено.";
                 return;
             }
 
-            RemoteStatus = "error: Серед меблів немає «" + query + "».";
+            RemoteStatus = "error: Серед меблів" + (roomIndex >= 0 ? " у кімнаті «" + NameOf(roomIndex) + "»" : "") + " немає «" + query + "».";
         }
 
         /// <summary>All projects of the user, one per line: the number, the name, the walls, and which one is open.</summary>

@@ -143,14 +143,16 @@ namespace VRoom
             _selInner = -1;
             _drawInner = false;
             ClearHistory();
+            var savedFurniture = new List<Piece>(_projects[index].furniture ?? new List<Piece>());   // Rebuild() below saves the project: without the pieces on the scene it would wipe this list
             ClearFurniture();
+            if (savedFurniture.Count > 0) _restoring = savedFurniture.Count;   // while pieces are being restored Save() keeps the saved list as it is
             _selected = -1;
             _page = Page.Editor;
             _confirmDelete = -1;
             _error = false;
             _message = _closed ? "Контур замкнено: " + _walls.Count + " стін." : (_walls.Count > 0 ? "Продовжуй зі стіни №" + (_walls.Count + 1) + "." : "");
             Rebuild();
-            RestoreFurniture(_projects[index].furniture);
+            RestoreFurniture(savedFurniture);
         }
 
         void CreateProject()

@@ -304,7 +304,7 @@ namespace VRoom
             new RemoteKind("крісл", 2, null, "крисл", "кресл", "armchair", "fotel", "kreslo", "krisl"),
             new RemoteKind("крісл", 2, "диван", "диван", "софа", "sofa", "couch", "divan"),
             new RemoteKind("стілець", 1, null, "стилец", "стул", "chair", "stilec", "stul"),
-            new RemoteKind("стіл", 2, null, "стил", "стол", "table", "desk", "stil", "stol"),
+            new RemoteKind("стіл", 1, null, "стил", "стол", "table", "desk", "stil", "stol"),
             new RemoteKind("ліжк", 2, null, "лижк", "кроват", "ліжк", "bed", "lizhk", "krovat"),
             new RemoteKind("шаф", 3, null, "шаф", "wardrobe", "closet", "cupboard", "shaf"),
             new RemoteKind("тумб", 6, null, "тумб", "nightstand", "bedside", "tumb"),
@@ -340,6 +340,21 @@ namespace VRoom
             return d[a.Length, b.Length];
         }
 
+        // The kind whose name the (folded) word begins with; the longest name wins ("стилець" is a chair, not a table).
+        static RemoteKind? BestKind(string w)
+        {
+            RemoteKind? best = null;
+            int bestLength = 0;
+            foreach (var kind in RemoteKinds)
+                foreach (var trigger in kind.Triggers)
+                {
+                    var t = Fold(trigger).Trim();
+                    if (t.Length > bestLength && w.StartsWith(t, StringComparison.Ordinal)) { best = kind; bestLength = t.Length; }
+                }
+
+            return best;
+        }
+
         static bool TitleHasWord(string title, string target, int extra)
         {
             var wanted = Fold(target).Trim();
@@ -358,14 +373,13 @@ namespace VRoom
             {
                 var w = Fold(word).Trim();
                 if (w.Length == 0) continue;
-                foreach (var kind in RemoteKinds)
+                // A known name of a piece ("стіл", "стілець") is decided by the longest name it begins with,
+                // and must not match other pieces by its letters.
+                var best = BestKind(w);
+                if (best.HasValue)
                 {
-                    foreach (var trigger in kind.Triggers)
-                    {
-                        var t = Fold(trigger).Trim();
-                        bool hit = w.StartsWith(t, StringComparison.Ordinal) || (w.Length >= t.Length && t.Length >= 4 && RemoteDistance(w.Substring(0, t.Length), t) <= (t.Length >= 6 ? 2 : 1));
-                        if (hit && TitleHasWord(title, kind.Target, kind.Extra)) return true;
-                    }
+                    if (TitleHasWord(title, best.Value.Target, best.Value.Extra)) return true;
+                    continue;
                 }
 
                 foreach (var token in Fold(title).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
@@ -402,23 +416,31 @@ namespace VRoom
             var words = Words(query);
             if (words.Length == 0) return null;
 
-            // 1. The word is, or begins like, a known name of a piece (a typo is forgiven by the distance to the name).
-            foreach (var word in words)
+            // 1. The word is, or begins like, a known name of a piece. Exact beginnings win first; only then a typo is forgiven
+            //    by the distance to the name (otherwise "стіл" would be taken for the typo of "стул", a chair).
+            for (int pass = 0; pass < 2; pass++)
             {
-                var w = Fold(word).Trim();
-                if (w.Length == 0) continue;
-                foreach (var kind in RemoteKinds)
+                foreach (var word in words)
                 {
-                    bool hit = false;
-                    foreach (var trigger in kind.Triggers)
+                    var w = Fold(word).Trim();
+                    if (w.Length == 0) continue;
+                    var exact = pass == 0 ? BestKind(w) : null;
+                    foreach (var kind in RemoteKinds)
                     {
-                        var t = Fold(trigger).Trim();
-                        if (w.StartsWith(t, StringComparison.Ordinal) || (w.Length >= t.Length && t.Length >= 4 && RemoteDistance(w.Substring(0, t.Length), t) <= (t.Length >= 6 ? 2 : 1))) { hit = true; break; }
-                    }
+                        bool hit = false;
+                        if (pass == 0)
+                            hit = exact.HasValue && exact.Value.Target == kind.Target && exact.Value.Instead == kind.Instead;
+                        else
+                            foreach (var trigger in kind.Triggers)
+                            {
+                                var t = Fold(trigger).Trim();
+                                if (w.Length >= t.Length && t.Length >= 4 && RemoteDistance(w.Substring(0, t.Length), t) <= (t.Length >= 6 ? 2 : 1)) { hit = true; break; }
+                            }
 
-                    if (!hit) continue;
-                    foreach (var item in _remoteCatalog)
-                        if (TitleHasWord(item.Title, kind.Target, kind.Extra)) { instead = kind.Instead; return item; }
+                        if (!hit) continue;
+                        foreach (var item in _remoteCatalog)
+                            if (TitleHasWord(item.Title, kind.Target, kind.Extra)) { instead = kind.Instead; return item; }
+                    }
                 }
             }
 

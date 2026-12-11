@@ -303,7 +303,7 @@ namespace VRoom
         {
             new RemoteKind("крісл", 2, null, "крисл", "кресл", "armchair", "fotel", "kreslo", "krisl"),
             new RemoteKind("крісл", 2, "диван", "диван", "софа", "sofa", "couch", "divan"),
-            new RemoteKind("стілець", 1, null, "стилец", "стул", "chair", "stilec", "stul"),
+            new RemoteKind("стілець", 1, null, "стилец", "стул", "chair", "stilec"),
             new RemoteKind("стіл", 1, null, "стил", "стол", "table", "desk", "stil", "stol"),
             new RemoteKind("ліжк", 2, null, "лижк", "кроват", "ліжк", "bed", "lizhk", "krovat"),
             new RemoteKind("шаф", 3, null, "шаф", "wardrobe", "closet", "cupboard", "shaf"),

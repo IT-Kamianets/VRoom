@@ -51,7 +51,7 @@ namespace VRoom
 
         RectTransform CanvasRect => (RectTransform)Root;
 
-        bool CoachOwn(Transform t) => (_coachRoot != null && t.IsChildOf(_coachRoot.transform)) || (_guide != null && t.IsChildOf(_guide.transform));
+        bool CoachOwn(Transform t) => (_coachRoot != null && t.IsChildOf(_coachRoot.transform)) || (_guide != null && t.IsChildOf(_guide.transform)) || (_book != null && t.IsChildOf(_book.transform));
 
         // a button found by its exact label, or by a part of its name
         Rect? CoachButton(string label, bool exact = true)
@@ -200,7 +200,7 @@ namespace VRoom
             _coachArrow = arrow;
 
             BuildCoachCard(cr);
-            _b.OverlayGui = DrawCoachBubble;
+            _b.OverlayGui = DrawOverlays;
             EnterCoachStep(0);
             _coachReframeAt = Time.frameCount + 3;
         }
@@ -208,7 +208,7 @@ namespace VRoom
         void StopCoach()
         {
             if (_coachRoot != null) Destroy(_coachRoot);
-            if (_b != null) _b.OverlayGui = null;
+            if (_b != null) _b.OverlayGui = DrawOverlays;   // the hints still need it
             _coachRoot = null;
             _coachStep = -1;
             _coachDashes.Clear();

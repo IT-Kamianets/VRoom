@@ -252,6 +252,25 @@ namespace VRoom
 
         void UpdateModes()
         {
+            if (_camMode == CamMode.God && !_plan2D)
+            {
+                // the view itself moves: W and S forward and back, A and D sideways, Shift is faster (not only the zoom to the centre)
+                var ahead = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.forward;
+                var side = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.right;
+                var step = Vector3.zero;
+                if (_keyForward) step += ahead;
+                if (_keyBack) step -= ahead;
+                if (_keyRight) step += side;
+                if (_keyLeft) step -= side;
+                if (step.sqrMagnitude > 0f)
+                {
+                    _godTarget += step.normalized * (_godDistance * 0.6f * (_keyRun ? 2.5f : 1f)) * Time.deltaTime;
+                    ApplyGod();
+                }
+
+                return;
+            }
+
             if (_camMode != CamMode.Walk || _walker == null || _controller == null) return;
             var forward = Quaternion.Euler(0f, _walkYaw, 0f) * Vector3.forward;
             var right = Quaternion.Euler(0f, _walkYaw, 0f) * Vector3.right;

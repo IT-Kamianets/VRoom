@@ -22,6 +22,7 @@ namespace VRoom
             public Bounds Local;                 // the footprint and height of the model in its own space
             public GameObject Frame;
             public Material FrameMaterial;
+            public bool WallMounted;             // a shelf: hangs on a wall at a height instead of standing on the floor
         }
 
         static readonly Color FrameHover = new Color(0.85f, 0.80f, 1f);
@@ -39,6 +40,11 @@ namespace VRoom
         Vector3 _carryFromPosition;
         float _carryFromTurn;
         float _carryTurn;
+        float _carryY;                       // how high above the floor the carried piece hangs (a wall cabinet)
+        Vector3 _carryLastValid;             // the last place of the carried piece where it could stand (Shift slides along walls from it)
+        bool _carryHasValid;
+        int _pressButton;
+        bool _carryManualTurn;               // the person turned the piece by hand: it no longer turns itself to a wall
         bool _carryValid;
         GameObject _selFurniture;
         GameObject _hoverFurniture;
@@ -71,6 +77,24 @@ namespace VRoom
         public int FurnitureCount => _furniture.Count;
         public float SelectedFurnitureAngle => _selFurniture != null ? Mathf.Repeat(_selFurniture.transform.eulerAngles.y, 360f) : 0f;
 
+        public float SelectedFurnitureHeight => _selFurniture != null ? _selFurniture.transform.position.y : 0f;
+
+        /// <summary>Lifts the carried or selected piece (a cabinet hangs on a wall) by this many metres, 0 to 2.5 m above the floor.</summary>
+        public void UiLiftFurniture(float delta)
+        {
+            if (_carry != null) { _carryY = Mathf.Clamp(_carryY + delta, 0f, 2.5f); return; }
+            if (_selFurniture == null) return;
+            var snapshot = Take();
+            var pos = _selFurniture.transform.position;
+            pos.y = Mathf.Clamp(Mathf.Round((pos.y + delta) * 100f) / 100f, 0f, 2.5f);
+            _selFurniture.transform.position = pos;
+            PushSnapshot(snapshot);
+            Save();
+            _error = false;
+            _message = "Висота над підлогою: " + pos.y.ToString("0.00", CultureInfo.InvariantCulture) + " м.";
+            Version++;
+        }
+
         public void UiDeleteFurniture()
         {
             if (_selFurniture == null) return;
@@ -91,6 +115,52 @@ namespace VRoom
         }
 
         // ---------------------------------------------------------------- downloading a model
+
+        /// <summary>Pieces that are made by the program itself (no download): shelves that hang on a wall.</summary>
+        public static readonly string[][] BuiltInPieces =
+        {
+            new[] { "Полиця 60 см", "builtin:shelf:0.6" },
+            new[] { "Полиця 90 см", "builtin:shelf:0.9" },
+            new[] { "Полиця 120 см", "builtin:shelf:1.2" },
+        };
+
+        const float ShelfHeight = 1.4f;   // where a new shelf hangs, in metres above the floor
+
+        GameObject MakeShelf(string title, string url)
+        {
+            float width = 0.9f;
+            var parts = url.Split(':');
+            if (parts.Length > 2) float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out width);
+            const float depth = 0.25f, thick = 0.035f;
+            var root = new GameObject("Furniture " + title);
+            root.transform.SetParent(transform, false);
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var wood = new Material(shader) { color = new Color(0.72f, 0.55f, 0.36f) };
+            var board = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Destroy(board.GetComponent<Collider>());
+            board.name = "Board";
+            board.transform.SetParent(root.transform, false);
+            board.transform.localScale = new Vector3(width, thick, depth);
+            board.transform.localPosition = new Vector3(0f, thick * 0.5f, 0f);
+            board.GetComponent<Renderer>().sharedMaterial = wood;
+            // two small brackets under the board, against the wall
+            for (int i = -1; i <= 1; i += 2)
+            {
+                var bracket = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(bracket.GetComponent<Collider>());
+                bracket.name = "Bracket";
+                bracket.transform.SetParent(root.transform, false);
+                bracket.transform.localScale = new Vector3(0.025f, 0.09f, depth * 0.8f);
+                bracket.transform.localPosition = new Vector3(i * (width * 0.5f - 0.08f), -0.045f, -depth * 0.1f);
+                bracket.GetComponent<Renderer>().sharedMaterial = wood;
+            }
+
+            var local = new Bounds(new Vector3(0f, thick * 0.5f - 0.04f, 0f), new Vector3(width, thick + 0.09f, depth));
+            var info = new FurnitureInfo { Title = title, Url = url, Local = local, WallMounted = true };
+            info.Frame = MakeFrame(root.transform, local, out info.FrameMaterial);
+            _info[root] = info;
+            return root;
+        }
 
         public async void PlaceModel(string title, string url)
         {
@@ -127,6 +197,8 @@ namespace VRoom
         // Downloads a model (once per address) and makes a piece of furniture from it, standing at the origin.
         async System.Threading.Tasks.Task<GameObject> LoadPiece(string title, string url)
         {
+            if (url != null && url.StartsWith("builtin:")) return MakeShelf(title, url);
+
             if (!_importCache.TryGetValue(url, out var import))
             {
                 import = new GLTFast.GltfImport();
@@ -170,7 +242,7 @@ namespace VRoom
 
         // ---------------------------------------------------------------- saving in the project
 
-        [Serializable] class Piece { public string title, url; public float x, z, angle; }
+        [Serializable] class Piece { public string title, url; public float x, z, angle, y; }
 
         int _restoreToken;
         int _restoring;
@@ -185,7 +257,7 @@ namespace VRoom
             {
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
                 var p = piece.transform.position;
-                list.Add(new Piece { title = info.Title, url = info.Url, x = p.x, z = p.z, angle = piece.transform.eulerAngles.y });
+                list.Add(new Piece { title = info.Title, url = info.Url, x = p.x, y = p.y, z = p.z, angle = piece.transform.eulerAngles.y });
             }
 
             list.AddRange(_failedPieces);   // pieces that could not be downloaded now (no connection) stay in the project
@@ -232,7 +304,7 @@ namespace VRoom
                     if (token != _restoreToken) { if (root != null) { Destroy(root); } return; }
                     if (root != null)
                     {
-                        root.transform.SetPositionAndRotation(new Vector3(piece.x, 0f, piece.z), Quaternion.Euler(0f, piece.angle, 0f));
+                        root.transform.SetPositionAndRotation(new Vector3(piece.x, piece.y, piece.z), Quaternion.Euler(0f, piece.angle, 0f));
                         _furniture.Add(root);
                     }
 
@@ -290,7 +362,7 @@ namespace VRoom
             var old = _info[source];
             var frame = copy.transform.Find("SelectionFrame");
             if (frame != null) Destroy(frame.gameObject);
-            var info = new FurnitureInfo { Title = old.Title, Url = old.Url, Local = old.Local };
+            var info = new FurnitureInfo { Title = old.Title, Url = old.Url, Local = old.Local, WallMounted = old.WallMounted };
             info.Frame = MakeFrame(copy.transform, old.Local, out info.FrameMaterial);
             _info[copy] = info;
             return copy;
@@ -394,6 +466,7 @@ namespace VRoom
             foreach (var other in _furniture)
             {
                 if (other == null || other == piece) continue;
+                if ((_info[piece].WallMounted || _info[other].WallMounted) && Mathf.Abs(piece.transform.position.y - other.transform.position.y) > 0.25f) continue;   // a shelf hangs above or below the other piece
                 if (Overlap(area, Footprint(other))) { reason = "Тут уже стоять інші меблі."; return false; }
             }
 
@@ -412,6 +485,11 @@ namespace VRoom
             _carryFromPosition = piece.transform.position;
             _carryFromTurn = piece.transform.eulerAngles.y;
             _carryTurn = _carryFromTurn;
+            _carryY = piece.transform.position.y;
+            if (!existing && _info.TryGetValue(piece, out var carried) && carried.WallMounted) _carryY = ShelfHeight;
+            _carryManualTurn = false;
+            _carryLastValid = piece.transform.position;
+            _carryHasValid = existing;
             _selFurniture = existing ? piece : null;
             _menuOpen = false;
             _hoverFurniture = null;
@@ -449,7 +527,7 @@ namespace VRoom
                 _selInner = -1;
                 _selOp = false;
                 _error = false;
-                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити; , і . повертають; Delete видаляє.";
+                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити. R або , . повертають на 90°; права кнопка та тягніння повертає вільно; PageUp/PageDown піднімають; Delete видаляє.";
             }
 
             Version++;
@@ -531,6 +609,83 @@ namespace VRoom
 
         // ---------------------------------------------------------------- the mouse and the keys (called first in OnGUI)
 
+        // The Sims way: near a wall the piece turns its back to it, its front looks into the room, and it stands flush.
+        bool WallSnap(GameObject piece, Vector2 cursor, out Vector2 position, out float yaw)
+        {
+            position = cursor;
+            yaw = 0f;
+            if (!_info.TryGetValue(piece, out var info)) return false;
+            var local = info.Local;
+            float reach = info.WallMounted ? 4f : local.extents.z + 0.45f;
+            float best = float.MaxValue;
+            Vector2 bestA = default, bestDir = default, bestNormal = default;
+            float bestT = 0f, bestHalf = 0f;
+
+            void Consider(Vector2 a, Vector2 b, float half)
+            {
+                var dir = b - a;
+                float len = dir.magnitude;
+                if (len < 0.3f) return;
+                dir /= len;
+                float t = Vector2.Dot(cursor - a, dir);
+                if (info.WallMounted) t = len > local.size.x + 0.1f ? Mathf.Clamp(t, local.extents.x + 0.05f, len - local.extents.x - 0.05f) : len * 0.5f;
+                if (t < 0f || t > len) return;
+                var q = a + dir * t;
+                var offset = cursor - q;
+                float gap = offset.magnitude - half;
+                if (gap > reach || gap >= best) return;
+                var normal = new Vector2(-dir.y, dir.x);
+                if (Vector2.Dot(normal, offset) < 0f) normal = -normal;
+                best = gap; bestA = a; bestDir = dir; bestT = t; bestHalf = half; bestNormal = normal;
+            }
+
+            var pts = Points();
+            for (int i = 0; i < _walls.Count && i + 1 < pts.Count; i++) Consider(pts[i], pts[i + 1], thickness * 0.5f);
+            foreach (var w in _inner) { InnerEnds(w, out var a, out var b); Consider(a, b, w.thickness * 0.5f); }
+            if (best == float.MaxValue) return false;
+
+            var n = bestNormal;
+            var tangent = new Vector2(n.y, -n.x);
+            var surface = bestA + bestDir * bestT + n * (bestHalf + 0.01f);
+            position = surface - tangent * local.center.x - n * local.min.z;
+            yaw = Mathf.Atan2(n.x, n.y) * Mathf.Rad2Deg;
+            return true;
+        }
+
+        // Shift: the piece cannot go through a wall, it slides along it. Looks for the nearest standing place between the last good one and the mouse.
+        bool SlideAlongWalls()
+        {
+            var t = _carry.transform;
+            var target = t.position;
+            var from = _carryLastValid;
+            Vector3 best = from;
+            float bestDistance = (target - from).sqrMagnitude;
+            bool found = false;
+
+            void Try(Vector3 candidate)
+            {
+                t.position = candidate;
+                if (!CanStand(_carry, out _)) return;
+                float d = (target - candidate).sqrMagnitude;
+                if (!found || d < bestDistance) { best = candidate; bestDistance = d; found = true; }
+            }
+
+            Try(new Vector3(target.x, target.y, from.z));   // keep moving along one axis
+            Try(new Vector3(from.x, target.y, target.z));   // or along the other
+            float lo = 0f, hi = 1f;                          // or stop at the wall on the straight line
+            for (int i = 0; i < 10; i++)
+            {
+                float mid = (lo + hi) * 0.5f;
+                t.position = Vector3.Lerp(from, target, mid);
+                if (CanStand(_carry, out _)) lo = mid; else hi = mid;
+            }
+
+            Try(Vector3.Lerp(from, target, lo));
+            t.position = found ? best : from;
+            if (found) _carryLastValid = best;
+            return found;
+        }
+
         void PlacementGUI()
         {
             if (_furniture.Count == 0 && _carry == null) return;
@@ -551,12 +706,21 @@ namespace VRoom
                     if (!overUi && ray.direction.y < -1e-4f)
                     {
                         var hit = ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
-                        var p = SnapPoint(new Vector2(hit.x, hit.z));
-                        _carry.transform.position = new Vector3(p.x, 0f, p.y);
+                        // like in The Sims: a grid, and near a wall the piece turns its back to it and stands flush; Alt places it freely
+                        var p = e.alt ? new Vector2(hit.x, hit.z) : SnapPoint(new Vector2(hit.x, hit.z));
+                        if (!e.alt && (!_carryManualTurn || (_info.TryGetValue(_carry, out var mounted) && mounted.WallMounted)) && WallSnap(_carry, p, out var snapped, out var snapYaw)) { p = snapped; _carryTurn = snapYaw; }
+                        _carry.transform.position = new Vector3(p.x, _carryY, p.y);
+                    }
+                    else
+                    {
+                        var keep = _carry.transform.position;
+                        _carry.transform.position = new Vector3(keep.x, _carryY, keep.z);
                     }
 
                     _carry.transform.rotation = Quaternion.Euler(0f, _carryTurn, 0f);
                     _carryValid = CanStand(_carry, out _);
+                    if (_carryValid) { _carryLastValid = _carry.transform.position; _carryHasValid = true; }
+                    else if (_carryHasValid && SlideAlongWalls()) _carryValid = true;
                 }
                 else
                 {
@@ -569,6 +733,17 @@ namespace VRoom
             if (e.type == EventType.KeyDown && !typing)
             {
                 if (_carry != null && e.keyCode == KeyCode.Escape) { EndCarry(); e.Use(); return; }
+                if ((e.keyCode == KeyCode.R || e.keyCode == KeyCode.Period || e.keyCode == KeyCode.Comma) && (_carry != null || _selFurniture != null))
+                {
+                    float step = e.keyCode == KeyCode.Comma ? -90f : 90f;
+                    if (_carry != null) _carryManualTurn = true;
+                    UiRotateFurniture(step);
+                    e.Use();
+                    return;
+                }
+
+                if (e.keyCode == KeyCode.PageUp && (_carry != null || _selFurniture != null)) { UiLiftFurniture(0.1f); e.Use(); return; }
+                if (e.keyCode == KeyCode.PageDown && (_carry != null || _selFurniture != null)) { UiLiftFurniture(-0.1f); e.Use(); return; }
                 if (_carry != null && e.keyCode == KeyCode.Delete)
                 {
                     if (_carryExisting) DeleteFurniture(_carry); else EndCarry();
@@ -579,32 +754,40 @@ namespace VRoom
 
             if (_pressPiece != null)
             {
-                // the left button is held on a piece: dragging sideways turns it, a plain click picks it up to move
-                if (e.type == EventType.MouseDrag && e.button == 0)
+                // the right button is held on a piece: dragging sideways turns it; the left button only picks it up
+                if (e.type == EventType.MouseDrag && e.button == _pressButton)
                 {
-                    if (!_pressTurning && Mathf.Abs(e.mousePosition.x - _pressMouse.x) > 6f) { _pressTurning = true; _pressBefore = Take(); }
-                    if (_pressTurning)
+                    if (_pressButton == 1)
                     {
-                        float a = Mathf.Round((_pressAngle - (e.mousePosition.x - _pressMouse.x) * 0.7f) / 5f) * 5f;
-                        _pressPiece.transform.rotation = Quaternion.Euler(0f, a, 0f);
-                        if (CanStand(_pressPiece, out _)) _turnValidAngle = a;
-                        else _pressPiece.transform.rotation = Quaternion.Euler(0f, _turnValidAngle, 0f);
+                        if (!_pressTurning && Mathf.Abs(e.mousePosition.x - _pressMouse.x) > 6f) { _pressTurning = true; _pressBefore = Take(); }
+                        if (_pressTurning)
+                        {
+                            float a = Mathf.Round((_pressAngle - (e.mousePosition.x - _pressMouse.x) * 0.7f) / 5f) * 5f;
+                            _pressPiece.transform.rotation = Quaternion.Euler(0f, a, 0f);
+                            if (CanStand(_pressPiece, out _)) _turnValidAngle = a;
+                            else _pressPiece.transform.rotation = Quaternion.Euler(0f, _turnValidAngle, 0f);
+                        }
                     }
 
                     e.Use();
                     return;
                 }
 
-                if (e.rawType == EventType.MouseUp && e.button == 0)
+                if (e.rawType == EventType.MouseUp && e.button == _pressButton)
                 {
                     var piece = _pressPiece;
                     _pressPiece = null;
-                    if (_pressTurning)
+                    if (_pressButton == 1)
                     {
-                        PushSnapshot(_pressBefore);
-                        Save();
-                        _error = false;
-                        _message = "Кут: " + Mathf.Repeat(piece.transform.eulerAngles.y, 360f).ToString("0", CultureInfo.InvariantCulture) + "°.";
+                        if (_pressTurning)
+                        {
+                            PushSnapshot(_pressBefore);
+                            Save();
+                            _error = false;
+                            _message = "Кут: " + Mathf.Repeat(piece.transform.eulerAngles.y, 360f).ToString("0", CultureInfo.InvariantCulture) + "°.";
+                        }
+                        else _menuOpen = true;   // a plain right click opens its small window
+
                         Version++;
                     }
                     else BeginCarry(piece, true);
@@ -646,6 +829,13 @@ namespace VRoom
                     _error = false;
                     _message = "«" + _info[placed].Title + "» поставлено. Права кнопка миші на меблях: повернути або видалити.";
                     _carry = null;
+                    if (e.shift)
+                    {
+                        // Shift: one more of the same stays on the cursor, as in The Sims
+                        BeginCarry(CopyOf(placed), false);
+                        _message = "«" + _info[placed].Title + "» поставлено. Тримайте Shift, щоб ставити ще такі самі; Esc закінчує.";
+                    }
+
                     Version++;
                 }
 
@@ -655,11 +845,17 @@ namespace VRoom
 
             if (e.button == 1 && canPick)
             {
-                // right click: select the piece and open its small window (turn arrows, delete)
+                // right button on a piece: hold and drag to turn it; a plain click opens its small window (height, delete)
                 var rightPicked = PickFurniture(ray);
-                _menuOpen = rightPicked != null;
-                if (rightPicked != null) SelectFurniture(rightPicked);
-                Version++;
+                if (rightPicked == null) { _menuOpen = false; Version++; return; }
+                SelectFurniture(rightPicked);
+                _pressPiece = rightPicked;
+                _pressButton = 1;
+                _pressMouse = e.mousePosition;
+                _pressAngle = rightPicked.transform.eulerAngles.y;
+                _turnValidAngle = _pressAngle;
+                _pressTurning = false;
+                e.Use();
                 return;
             }
 
@@ -669,6 +865,7 @@ namespace VRoom
             {
                 SelectFurniture(picked);
                 _pressPiece = picked;
+                _pressButton = 0;
                 _pressMouse = e.mousePosition;
                 _pressAngle = picked.transform.eulerAngles.y;
                 _turnValidAngle = _pressAngle;

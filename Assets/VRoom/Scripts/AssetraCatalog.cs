@@ -9,10 +9,10 @@ using UnityEngine.Networking;
 namespace VRoom
 {
     /// <summary>
-    /// The models of Assetra that are meant for VRoom. Assetra and VRoom share one Firebase project: the Assetra site keeps the
-    /// collections of its authors in Firestore <c>collections</c> (a collection marked "also in VRoom" has <c>vroom = true</c>)
-    /// and the models in <c>models</c> (a title, a preview picture and the address of the GLB file). Both are readable by
-    /// anyone, so the catalog needs no sign-in.
+    /// The models of Assetra that are meant for VRoom. Assetra and VRoom share one Firebase project: the Assetra site keeps every
+    /// model as a document of the Firestore collection <c>assets</c> (a title, pictures, the GLB file, an optional light GLB and
+    /// the slug of the Assetra collection it belongs to). The models of the collection <c>vroom</c> are the ones VRoom shows.
+    /// The documents are readable by anyone, so the catalog needs no sign-in.
     /// </summary>
     public static class AssetraCatalog
     {
@@ -24,13 +24,15 @@ namespace VRoom
             public string PlayUrl => string.IsNullOrEmpty(LowModelUrl) ? ModelUrl : LowModelUrl;
         }
 
+        /// <summary>The slug of the Assetra collection whose models are shown in VRoom.</summary>
+        public const string CollectionSlug = "vroom";
+
         // The Firestore REST answers, as far as the catalog reads them.
         [Serializable] class FsString { public string stringValue; }
-        [Serializable] class FsBool { public bool booleanValue; }
-        [Serializable] class FsFields { public FsString title, category, collectionId, modelUrl, lowModelUrl, imageUrl; public FsBool vroom; }
+        [Serializable] class FsStrings { public FsString[] values; }
+        [Serializable] class FsArray { public FsStrings arrayValue; }
+        [Serializable] class FsFields { public FsString title, category, collection, model, modelLow, slug; public FsArray images, tags; }
         [Serializable] class FsDocument { public string name; public FsFields fields; }
-        [Serializable] class FsRow { public FsDocument document; }
-        [Serializable] class FsRows { public FsRow[] items; }
         [Serializable] class FsPage { public FsDocument[] documents; public string nextPageToken; }
 
         const string DefaultProject = "vroom-8ef42";
@@ -60,31 +62,30 @@ namespace VRoom
             return name.Substring(name.LastIndexOf('/') + 1);
         }
 
-        /// <summary>All models of the collections marked "also in VRoom".</summary>
+        static string First(FsArray array)
+        {
+            var values = array?.arrayValue?.values;
+            return values != null && values.Length > 0 ? values[0]?.stringValue ?? "" : "";
+        }
+
+        static string Join(FsArray array)
+        {
+            var values = array?.arrayValue?.values;
+            if (values == null) return "";
+            var parts = new List<string>();
+            foreach (var value in values) if (!string.IsNullOrEmpty(value?.stringValue)) parts.Add(value.stringValue);
+            return string.Join(", ", parts);
+        }
+
+        /// <summary>All models of the Assetra collection <see cref="CollectionSlug"/>.</summary>
         public static async Task<List<Item>> LoadAsync()
         {
-            // 1. the collections that are shown in VRoom
-            const string query = "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"collections\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"vroom\"},\"op\":\"EQUAL\",\"value\":{\"booleanValue\":true}}}}}";
-            var key = KeyParameter;
-            var answer = await Send("POST", Root + ":runQuery" + (key == "" ? "" : "?" + key), query);
-            var rows = JsonUtility.FromJson<FsRows>("{\"items\":" + answer + "}");
-            var collections = new HashSet<string>();
-            if (rows?.items != null)
-            {
-                foreach (var row in rows.items)
-                {
-                    if (row?.document != null && !string.IsNullOrEmpty(row.document.name)) collections.Add(IdOf(row.document));
-                }
-            }
-
             var items = new List<Item>();
-            if (collections.Count == 0) return items;
-
-            // 2. their models
+            var key = KeyParameter;
             string token = null;
             for (int page = 0; page < MaxPages; page++)
             {
-                var url = Root + "/models?pageSize=300" + (token == null ? "" : "&pageToken=" + UnityWebRequest.EscapeURL(token)) + (key == "" ? "" : "&" + key);
+                var url = Root + "/assets?pageSize=300" + (token == null ? "" : "&pageToken=" + UnityWebRequest.EscapeURL(token)) + (key == "" ? "" : "&" + key);
                 var list = JsonUtility.FromJson<FsPage>(await Send("GET", url, null));
                 if (list?.documents != null)
                 {
@@ -92,18 +93,20 @@ namespace VRoom
                     {
                         var f = document?.fields;
                         if (f == null) continue;
-                        var collection = f.collectionId?.stringValue ?? "";
-                        var model = f.modelUrl?.stringValue ?? "";
-                        if (model == "" || !collections.Contains(collection)) continue;
+                        var collection = f.collection?.stringValue ?? "";
+                        var model = f.model?.stringValue ?? "";
+                        if (model == "" || collection != CollectionSlug) continue;
+                        var category = f.category?.stringValue ?? "";
+                        var tags = Join(f.tags);
                         items.Add(new Item
                         {
                             Id = IdOf(document),
                             Title = f.title?.stringValue ?? "Модель",
-                            Category = f.category?.stringValue ?? "",
+                            Category = tags == "" ? category : category + ", " + tags,
                             CollectionId = collection,
                             ModelUrl = model,
-                            LowModelUrl = f.lowModelUrl?.stringValue ?? "",
-                            ImageUrl = f.imageUrl?.stringValue ?? "",
+                            LowModelUrl = f.modelLow?.stringValue ?? "",
+                            ImageUrl = First(f.images),
                         });
                     }
                 }

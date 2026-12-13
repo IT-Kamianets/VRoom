@@ -24,6 +24,13 @@ namespace VRoom
         CharacterController _controller;
         GameObject _floor, _ceiling;
         bool _keyForward, _keyBack, _keyLeft, _keyRight, _keyRun, _looking;
+        int _lookButton;
+        bool _keyTurnLeft, _keyTurnRight;   // Q and E turn the view like in The Sims 4
+        float _topViewBackPitch = -1f;      // T: look from above, T again: back
+        Vector2 _mouseGui;
+        bool _mouseKnown;
+        Vector3 _godPivot;      // where the mouse last worked: the right button turns the view around it
+        bool _godPivotSet;
 
         // ---------------------------------------------------------------- switching
 
@@ -46,7 +53,8 @@ namespace VRoom
             if (_ceiling != null) _ceiling.SetActive(mode == CamMode.Walk);
             if (_glass != null) _glass.SetActive(mode == CamMode.Walk);
             _looking = false;
-            _keyForward = _keyBack = _keyLeft = _keyRight = _keyRun = false;
+            _keyForward = _keyBack = _keyLeft = _keyRight = _keyRun = _keyTurnLeft = _keyTurnRight = false;
+            _topViewBackPitch = -1f;
             _error = false;
 
             switch (mode)
@@ -57,7 +65,7 @@ namespace VRoom
                     break;
                 case CamMode.God:
                     FitGod(Points());
-                    _message = "Огляд: тягни мишкою, щоб обертати, коліщатко — наближення.";
+                    _message = "Огляд, як у The Sims: ліва кнопка — посунути вид, права — крутити (навколо місця, де працював), Q і E — повернути, W A S D або край екрана — пересунути, коліщатко — наближення, T — вид зверху.";
                     break;
                 case CamMode.Walk:
                     if (!StartWalking()) _camMode = CamMode.Overview;
@@ -79,6 +87,7 @@ namespace VRoom
 
             var c = (min + max) * 0.5f;
             _godTarget = new Vector3(c.x, 0.5f, c.y);
+            _godPivotSet = false;
             _godDistance = Mathf.Max(Mathf.Max(max.x - min.x, max.y - min.y), 6f) * 1.4f;
             ApplyGod();
         }
@@ -192,6 +201,7 @@ namespace VRoom
         {
             if (_plan2D || _camMode == CamMode.Overview) return;
             var e = Event.current;
+            if (e.isMouse) { _mouseGui = e.mousePosition; _mouseKnown = true; }
 
             if (e.type == EventType.KeyDown || e.type == EventType.KeyUp)
             {
@@ -205,6 +215,11 @@ namespace VRoom
                     case KeyCode.A: case KeyCode.LeftArrow: _keyLeft = down; break;
                     case KeyCode.D: case KeyCode.RightArrow: _keyRight = down; break;
                     case KeyCode.LeftShift: case KeyCode.RightShift: _keyRun = down; break;
+                    case KeyCode.Q: _keyTurnLeft = down; break;
+                    case KeyCode.E: _keyTurnRight = down; break;
+                    case KeyCode.T:
+                        if (down && _camMode == CamMode.God) ToggleTopView();
+                        break;
                 }
 
                 return;
@@ -218,6 +233,7 @@ namespace VRoom
             if (e.type == EventType.MouseDown && !OverUi(e.mousePosition, s))
             {
                 _looking = true;
+                _lookButton = e.button;
                 GUI.FocusControl(null);   // clicking the scene leaves the text fields, so W A S D move again
             }
             else if (e.rawType == EventType.MouseUp)
@@ -229,9 +245,9 @@ namespace VRoom
                 float k = 0.12f * (1440f / Screen.height);
                 if (_camMode == CamMode.God)
                 {
-                    _godYaw += e.delta.x * k;
-                    _godPitch = Mathf.Clamp(_godPitch + e.delta.y * k, 5f, 89f);
-                    ApplyGod();
+                    // like The Sims: the left button drags the view over the floor, the right one turns it around the place where the work was
+                    if (_lookButton == 1) OrbitGod(e.delta.x * k, e.delta.y * k);
+                    else PanGod(e.mousePosition, e.delta);
                 }
                 else
                 {
@@ -250,10 +266,87 @@ namespace VRoom
             }
         }
 
+        // Where the mouse points on the floor (y = 0), or null when the ray does not reach it.
+        Vector3? FloorPoint(Vector2 guiPoint)
+        {
+            var cam = Camera.main;
+            if (cam == null) return null;
+            var ray = cam.ScreenPointToRay(new Vector3(guiPoint.x, Screen.height - guiPoint.y, 0f));
+            if (ray.direction.y > -0.02f) return null;
+            float t = -ray.origin.y / ray.direction.y;
+            if (t <= 0f || t > _godDistance * 6f) return null;
+            return ray.origin + ray.direction * t;
+        }
+
+        // Called for every mouse press of the scene before anything else takes it: remembers where the work happens.
+        void NoteWorkPoint()
+        {
+            var e = Event.current;
+            if (e.type != EventType.MouseDown || _plan2D || _camMode != CamMode.God) return;
+            float s = Screen.height / 900f;
+            if (OverUi(e.mousePosition, s)) return;
+            var p = FloorPoint(e.mousePosition);
+            if (p.HasValue) { _godPivot = p.Value; _godPivotSet = true; }
+        }
+
+        // The point of the floor under the mouse follows the mouse, so the apartment is moved by hand.
+        void PanGod(Vector2 mouse, Vector2 delta)
+        {
+            var before = FloorPoint(mouse - delta);
+            var now = FloorPoint(mouse);
+            if (!before.HasValue || !now.HasValue) return;
+            var move = before.Value - now.Value;
+            move.y = 0f;
+            _godTarget += move;
+            ApplyGod();
+        }
+
+        // Turns the whole view as one piece around the place where the mouse worked last (or around the view centre).
+        void OrbitGod(float dYaw, float dPitch)
+        {
+            var oldRot = Quaternion.Euler(_godPitch, _godYaw, 0f);
+            _godYaw += dYaw;
+            _godPitch = Mathf.Clamp(_godPitch + dPitch, 5f, 89f);
+            var newRot = Quaternion.Euler(_godPitch, _godYaw, 0f);
+            var pivot = _godPivotSet ? _godPivot : _godTarget;
+            _godTarget = pivot + newRot * Quaternion.Inverse(oldRot) * (_godTarget - pivot);
+            ApplyGod();
+        }
+
+        // T like in The Sims 4 build mode: straight down on the plan, once more: back to the angle it was.
+        void ToggleTopView()
+        {
+            if (_topViewBackPitch < 0f) { _topViewBackPitch = _godPitch; _godPitch = 89f; }
+            else { _godPitch = _topViewBackPitch; _topViewBackPitch = -1f; }
+            ApplyGod();
+        }
+
+        // The view moves when the mouse touches the edge of the screen, like in The Sims 4 (not above the panels).
+        Vector3 EdgeScroll()
+        {
+            if (!_mouseKnown || _looking) return Vector3.zero;
+            float s = Screen.height / 900f;
+            if (OverUi(_mouseGui, s)) return Vector3.zero;
+            const float edge = 6f;
+            var step = Vector3.zero;
+            var ahead = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.forward;
+            var side = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.right;
+            if (_mouseGui.y <= edge) step += ahead;
+            else if (_mouseGui.y >= Screen.height - edge) step -= ahead;
+            if (_mouseGui.x <= edge) step -= side;
+            else if (_mouseGui.x >= Screen.width - edge) step += side;
+            return step;
+        }
+
         void UpdateModes()
         {
             if (_camMode == CamMode.God && !_plan2D)
             {
+                if (_keyTurnLeft != _keyTurnRight)
+                {
+                    OrbitGod((_keyTurnRight ? 1f : -1f) * 70f * Time.deltaTime, 0f);   // Q and E
+                }
+
                 // the view itself moves: W and S forward and back, A and D sideways, Shift is faster (not only the zoom to the centre)
                 var ahead = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.forward;
                 var side = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.right;
@@ -262,6 +355,7 @@ namespace VRoom
                 if (_keyBack) step -= ahead;
                 if (_keyRight) step += side;
                 if (_keyLeft) step -= side;
+                if (step.sqrMagnitude <= 0f) step = EdgeScroll();
                 if (step.sqrMagnitude > 0f)
                 {
                     _godTarget += step.normalized * (_godDistance * 0.6f * (_keyRun ? 2.5f : 1f)) * Time.deltaTime;

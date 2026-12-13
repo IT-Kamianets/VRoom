@@ -275,6 +275,7 @@ namespace VRoom
             if (VrMode) return;   // the headset has no window
             InitStyles();
             if (HideGuiOverlay) return;   // a dialog of the editor screen is open: nothing may be drawn over it
+            NoteWorkPoint();          // where the mouse worked last: the right button turns the 3D view around it
             PlacementGUI();           // a piece of furniture carried by the mouse
             if (Event.current.type != EventType.Repaint) InfraGUI();   // clicks and drags on the pieces of the networks
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels

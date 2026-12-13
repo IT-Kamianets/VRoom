@@ -22,7 +22,6 @@ namespace VRoom
             public Bounds Local;                 // the footprint and height of the model in its own space
             public GameObject Frame;
             public Material FrameMaterial;
-            public bool WallMounted;             // a shelf: hangs on a wall at a height instead of standing on the floor
         }
 
         static readonly Color FrameHover = new Color(0.85f, 0.80f, 1f);
@@ -116,52 +115,6 @@ namespace VRoom
 
         // ---------------------------------------------------------------- downloading a model
 
-        /// <summary>Pieces that are made by the program itself (no download): shelves that hang on a wall.</summary>
-        public static readonly string[][] BuiltInPieces =
-        {
-            new[] { "Полиця 60 см", "builtin:shelf:0.6" },
-            new[] { "Полиця 90 см", "builtin:shelf:0.9" },
-            new[] { "Полиця 120 см", "builtin:shelf:1.2" },
-        };
-
-        const float ShelfHeight = 1.4f;   // where a new shelf hangs, in metres above the floor
-
-        GameObject MakeShelf(string title, string url)
-        {
-            float width = 0.9f;
-            var parts = url.Split(':');
-            if (parts.Length > 2) float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out width);
-            const float depth = 0.25f, thick = 0.035f;
-            var root = new GameObject("Furniture " + title);
-            root.transform.SetParent(transform, false);
-            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            var wood = new Material(shader) { color = new Color(0.72f, 0.55f, 0.36f) };
-            var board = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            Destroy(board.GetComponent<Collider>());
-            board.name = "Board";
-            board.transform.SetParent(root.transform, false);
-            board.transform.localScale = new Vector3(width, thick, depth);
-            board.transform.localPosition = new Vector3(0f, thick * 0.5f, 0f);
-            board.GetComponent<Renderer>().sharedMaterial = wood;
-            // two small brackets under the board, against the wall
-            for (int i = -1; i <= 1; i += 2)
-            {
-                var bracket = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                Destroy(bracket.GetComponent<Collider>());
-                bracket.name = "Bracket";
-                bracket.transform.SetParent(root.transform, false);
-                bracket.transform.localScale = new Vector3(0.025f, 0.09f, depth * 0.8f);
-                bracket.transform.localPosition = new Vector3(i * (width * 0.5f - 0.08f), -0.045f, -depth * 0.1f);
-                bracket.GetComponent<Renderer>().sharedMaterial = wood;
-            }
-
-            var local = new Bounds(new Vector3(0f, thick * 0.5f - 0.04f, 0f), new Vector3(width, thick + 0.09f, depth));
-            var info = new FurnitureInfo { Title = title, Url = url, Local = local, WallMounted = true };
-            info.Frame = MakeFrame(root.transform, local, out info.FrameMaterial);
-            _info[root] = info;
-            return root;
-        }
-
         public async void PlaceModel(string title, string url)
         {
             if (!Ready || _walls.Count == 0) { Fail("Спочатку побудуйте стіни квартири."); Version++; return; }
@@ -197,8 +150,6 @@ namespace VRoom
         // Downloads a model (once per address) and makes a piece of furniture from it, standing at the origin.
         async System.Threading.Tasks.Task<GameObject> LoadPiece(string title, string url)
         {
-            if (url != null && url.StartsWith("builtin:")) return MakeShelf(title, url);
-
             if (!_importCache.TryGetValue(url, out var import))
             {
                 import = new GLTFast.GltfImport();
@@ -362,7 +313,7 @@ namespace VRoom
             var old = _info[source];
             var frame = copy.transform.Find("SelectionFrame");
             if (frame != null) Destroy(frame.gameObject);
-            var info = new FurnitureInfo { Title = old.Title, Url = old.Url, Local = old.Local, WallMounted = old.WallMounted };
+            var info = new FurnitureInfo { Title = old.Title, Url = old.Url, Local = old.Local };
             info.Frame = MakeFrame(copy.transform, old.Local, out info.FrameMaterial);
             _info[copy] = info;
             return copy;
@@ -466,7 +417,6 @@ namespace VRoom
             foreach (var other in _furniture)
             {
                 if (other == null || other == piece) continue;
-                if ((_info[piece].WallMounted || _info[other].WallMounted) && Mathf.Abs(piece.transform.position.y - other.transform.position.y) > 0.25f) continue;   // a shelf hangs above or below the other piece
                 if (Overlap(area, Footprint(other))) { reason = "Тут уже стоять інші меблі."; return false; }
             }
 
@@ -486,7 +436,6 @@ namespace VRoom
             _carryFromTurn = piece.transform.eulerAngles.y;
             _carryTurn = _carryFromTurn;
             _carryY = piece.transform.position.y;
-            if (!existing && _info.TryGetValue(piece, out var carried) && carried.WallMounted) _carryY = ShelfHeight;
             _carryManualTurn = false;
             _carryLastValid = piece.transform.position;
             _carryHasValid = existing;
@@ -616,7 +565,7 @@ namespace VRoom
             yaw = 0f;
             if (!_info.TryGetValue(piece, out var info)) return false;
             var local = info.Local;
-            float reach = info.WallMounted ? 4f : local.extents.z + 0.45f;
+            float reach = local.extents.z + 0.45f;
             float best = float.MaxValue;
             Vector2 bestA = default, bestDir = default, bestNormal = default;
             float bestT = 0f, bestHalf = 0f;
@@ -628,7 +577,6 @@ namespace VRoom
                 if (len < 0.3f) return;
                 dir /= len;
                 float t = Vector2.Dot(cursor - a, dir);
-                if (info.WallMounted) t = len > local.size.x + 0.1f ? Mathf.Clamp(t, local.extents.x + 0.05f, len - local.extents.x - 0.05f) : len * 0.5f;
                 if (t < 0f || t > len) return;
                 var q = a + dir * t;
                 var offset = cursor - q;
@@ -708,7 +656,7 @@ namespace VRoom
                         var hit = ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
                         // like in The Sims: a grid, and near a wall the piece turns its back to it and stands flush; Alt places it freely
                         var p = e.alt ? new Vector2(hit.x, hit.z) : SnapPoint(new Vector2(hit.x, hit.z));
-                        if (!e.alt && (!_carryManualTurn || (_info.TryGetValue(_carry, out var mounted) && mounted.WallMounted)) && WallSnap(_carry, p, out var snapped, out var snapYaw)) { p = snapped; _carryTurn = snapYaw; }
+                        if (!e.alt && !_carryManualTurn && WallSnap(_carry, p, out var snapped, out var snapYaw)) { p = snapped; _carryTurn = snapYaw; }
                         _carry.transform.position = new Vector3(p.x, _carryY, p.y);
                     }
                     else

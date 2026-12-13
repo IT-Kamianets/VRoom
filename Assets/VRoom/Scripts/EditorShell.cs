@@ -1607,18 +1607,7 @@ namespace VRoom
             RebuildKinds();
             string search = (_catalogSearch ?? "").Trim();
 
-            // the shelves are made by the program: they hang on a wall and line up with it (their picture is drawn by the program too)
-            if (_catalogKind.Length == 0 || _catalogKind == ShelfKind)
-            {
-                foreach (var piece in ApartmentWallBuilder.BuiltInPieces)
-                {
-                    if (search.Length > 0 && piece[0].IndexOf(search, StringComparison.CurrentCultureIgnoreCase) < 0 && "полиця на стіну".IndexOf(search, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
-                    string title = piece[0], url = piece[1];
-                    AddCatalogCard(title + "\n(на стіну)", null, ShelfThumb(url), () => _b.PlaceModel(title, url));
-                }
-            }
-
-            if (_catalog == null || _catalogKind == ShelfKind) return;
+            if (_catalog == null) return;
 
             foreach (var item in _catalog)
             {

@@ -9,7 +9,6 @@ namespace VRoom
     // The furniture catalog: the cards with a picture each, and a drop-down list of kinds (beds, chairs, sofas...).
     public partial class EditorShell
     {
-        const string ShelfKind = "Полиці на стіну";   // the pieces made by the program itself
 
         // the kinds in the order of the list; a kind is shown only when the catalog has something of it
         static readonly string[] CatalogKinds =
@@ -47,7 +46,6 @@ namespace VRoom
         string _catalogKind = "";
         bool _catalogKindsOpen;
         RectTransform _catalogKinds;
-        readonly Dictionary<string, Texture2D> _shelfThumbs = new Dictionary<string, Texture2D>();
 
         // ---------------------------------------------------------------- the drop-down of kinds
 
@@ -75,9 +73,8 @@ namespace VRoom
             if (_catalog != null) foreach (var item in _catalog) { var kind = KindOf(item.Title); counts[kind] = counts.TryGetValue(kind, out var n) ? n + 1 : 1; }
 
             var entries = new List<KeyValuePair<string, string>>();
-            int all = ApartmentWallBuilder.BuiltInPieces.Length + (_catalog != null ? _catalog.Count : 0);
+            int all = _catalog != null ? _catalog.Count : 0;
             entries.Add(new KeyValuePair<string, string>("", "Усі  (" + all + ")"));
-            entries.Add(new KeyValuePair<string, string>(ShelfKind, ShelfKind + "  (" + ApartmentWallBuilder.BuiltInPieces.Length + ")"));
             foreach (var kind in CatalogKinds) if (counts.TryGetValue(kind, out var count)) entries.Add(new KeyValuePair<string, string>(kind, kind + "  (" + count + ")"));
 
             MakeScroll(_catalogKinds, "Kinds List", 60f, Mathf.Min(entries.Count * 48f, 240f), 0f, out var content);
@@ -150,73 +147,6 @@ namespace VRoom
                 image.color = new Color(1f, 1f, 1f, 0.08f);
                 LoadThumb(image, imageUrl);
             }
-        }
-
-        // The wall shelves are made by the program and have no photo, so their picture is drawn here: a board on two brackets
-        // (as long as the shelf) with books and a flower pot on it.
-        Texture2D ShelfThumb(string url)
-        {
-            if (_shelfThumbs.TryGetValue(url, out var cached) && cached != null) return cached;
-            float width = 0.9f;
-            var parts = url.Split(':');
-            if (parts.Length > 2) float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out width);
-
-            const int w = 256, h = 224;
-            var px = new Color32[w * h];
-            for (int y = 0; y < h; y++)
-            {
-                var wall = Color.Lerp(new Color(0.95f, 0.95f, 0.98f), new Color(0.86f, 0.87f, 0.94f), y / (float)h);
-                for (int x = 0; x < w; x++) px[y * w + x] = wall;
-            }
-
-            void Box(int x0, int y0, int bw, int bh, Color c)
-            {
-                for (int y = Mathf.Max(0, y0); y < Mathf.Min(h, y0 + bh); y++)
-                    for (int x = Mathf.Max(0, x0); x < Mathf.Min(w, x0 + bw); x++) px[y * w + x] = c;
-            }
-
-            void Disc(int cx, int cy, int r, Color c)
-            {
-                for (int y = cy - r; y <= cy + r; y++)
-                    for (int x = cx - r; x <= cx + r; x++)
-                        if (x >= 0 && x < w && y >= 0 && y < h && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) px[y * w + x] = c;
-            }
-
-            int length = Mathf.RoundToInt(Mathf.Lerp(110f, 220f, Mathf.InverseLerp(0.6f, 1.2f, width)));
-            int left = (w - length) / 2, boardY = 84, boardH = 16;
-            var shadow = new Color(0.70f, 0.71f, 0.80f);
-            var wood = new Color(0.78f, 0.58f, 0.36f);
-            var steel = new Color(0.45f, 0.47f, 0.55f);
-
-            Box(left + 4, boardY - 12, length, 8, shadow);                                  // the shadow on the wall
-            Box(left + 14, boardY - 34, 7, 34, steel);                                      // the brackets
-            Box(left + length - 21, boardY - 34, 7, 34, steel);
-            Box(left, boardY, length, boardH, wood);                                        // the board
-            Box(left, boardY + boardH - 3, length, 3, new Color(0.88f, 0.70f, 0.48f));      // its lit edge
-            Box(left, boardY, length, 3, new Color(0.62f, 0.44f, 0.26f));
-
-            // books standing on the left, a flower pot on the right
-            var bookColors = new[] { new Color(0.31f, 0.20f, 0.82f), new Color(0.95f, 0.62f, 0.12f), new Color(0.18f, 0.64f, 0.52f), new Color(0.84f, 0.30f, 0.36f), new Color(0.25f, 0.45f, 0.85f) };
-            int bx = left + 12;
-            for (int i = 0; i < 5 && bx < left + length - 70; i++)
-            {
-                int bw = 12 + (i * 5) % 9, bh = 38 + (i * 13) % 26;
-                Box(bx, boardY + boardH, bw, bh, bookColors[i]);
-                bx += bw + 2;
-            }
-
-            int potX = left + length - 46;
-            Box(potX, boardY + boardH, 30, 22, new Color(0.80f, 0.42f, 0.30f));
-            Box(potX - 3, boardY + boardH + 19, 36, 6, new Color(0.72f, 0.36f, 0.25f));
-            Disc(potX + 15, boardY + boardH + 40, 16, new Color(0.30f, 0.66f, 0.38f));
-            Disc(potX + 6, boardY + boardH + 32, 9, new Color(0.36f, 0.74f, 0.44f));
-            Disc(potX + 24, boardY + boardH + 34, 10, new Color(0.26f, 0.58f, 0.34f));
-
-            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            texture.SetPixels32(px);
-            texture.Apply();
-            _shelfThumbs[url] = texture;
-            return texture;
         }
     }
 }

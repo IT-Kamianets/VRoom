@@ -56,7 +56,7 @@ namespace VRoom
                 var targets = new List<RemoteTarget>();
                 if (!hasPoint)
                 {
-                    var problem = PlanTargets(room, near, out roomIndex, targets, out where);
+                    var problem = PlanTargets(room, near, out roomIndex, targets, out where, query);
                     if (problem != null) { RemoteStatus = "error: " + problem; return; }
                 }
 
@@ -129,7 +129,7 @@ namespace VRoom
                 }
 
                 var targets = new List<RemoteTarget>();
-                var problem = PlanTargets(room, near, out toIndex, targets, out var where);
+                var problem = PlanTargets(room, near, out toIndex, targets, out var where, query);
                 if (problem != null) { RemoteStatus = "error: " + problem; return; }
 
                 GameObject chosen = null;
@@ -368,24 +368,28 @@ namespace VRoom
         // Does this title fit the words of the query, with the same forgiveness as the catalog search?
         static bool TitleFits(string title, string query)
         {
-            var words = Words(query);
-            foreach (var word in words)
+            // The parts separated by | are alternatives; the words inside a part ("обідній стіл") must all fit.
+            foreach (var part in Words(query))
             {
-                var w = Fold(word).Trim();
-                if (w.Length == 0) continue;
-                // A known name of a piece ("стіл", "стілець") is decided by the longest name it begins with,
-                // and must not match other pieces by its letters.
-                var best = BestKind(w);
-                if (best.HasValue)
-                {
-                    if (TitleHasWord(title, best.Value.Target, best.Value.Extra)) return true;
-                    continue;
-                }
-
-                foreach (var token in Fold(title).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
-                    if (token.StartsWith(w, StringComparison.Ordinal) || (w.Length >= 4 && token.Length >= 4 && RemoteDistance(w, token) <= 2)) return true;
+                var parts = Fold(part).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0) continue;
+                bool all = true;
+                foreach (var w in parts) if (!TitleFitsWord(title, w)) { all = false; break; }
+                if (all) return true;
             }
 
+            return false;
+        }
+
+        static bool TitleFitsWord(string title, string w)
+        {
+            // A known name of a piece ("стіл", "стілець") is decided by the longest name it begins with,
+            // and must not match other pieces by its letters.
+            var best = BestKind(w);
+            if (best.HasValue) return TitleHasWord(title, best.Value.Target, best.Value.Extra);
+
+            foreach (var token in Fold(title).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                if (token.StartsWith(w, StringComparison.Ordinal) || (w.Length >= 4 && token.Length >= 4 && RemoteDistance(w, token) <= 2)) return true;
             return false;
         }
 
@@ -438,6 +442,16 @@ namespace VRoom
                             }
 
                         if (!hit) continue;
+                        // A plain "стіл" is the dining table; the marble minimal one only when the user asked for it.
+                        if (kind.Target == "стіл")
+                        {
+                            var asked = Fold(query);
+                            bool wantsMinimal = asked.Contains("минимал") || asked.Contains("мармур") || asked.Contains("minimal") || asked.Contains("marble");
+                            if (!wantsMinimal)
+                                foreach (var item in _remoteCatalog)
+                                    if (TitleHasWord(item.Title, kind.Target, kind.Extra) && Fold(item.Title).Contains("обидн")) { instead = kind.Instead; return item; }
+                        }
+
                         foreach (var item in _remoteCatalog)
                             if (TitleHasWord(item.Title, kind.Target, kind.Extra)) { instead = kind.Instead; return item; }
                     }
@@ -515,7 +529,38 @@ namespace VRoom
         }
 
         // Turns "Коридор" + "біля вікна" into places to try, best first. Returns the problem to tell the user, or null.
-        string PlanTargets(string room, string near, out int roomIndex, List<RemoteTarget> targets, out string where)
+        // The placed piece that the words name ("біля столу", "напроти холодильника"), or null. Pieces that fit
+        // excludeQuery (the one being placed or moved) are not taken.
+        GameObject RemoteReference(string near, string excludeQuery)
+        {
+            foreach (var w in Fold(near).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (w.Length < 3) continue;
+                var kind = BestKind(w);
+                if (!kind.HasValue) continue;
+                for (int i = _furniture.Count - 1; i >= 0; i--)
+                {
+                    var piece = _furniture[i];
+                    if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
+                    if (!TitleHasWord(info.Title, kind.Value.Target, kind.Value.Extra)) continue;
+                    if (!string.IsNullOrWhiteSpace(excludeQuery) && TitleFits(info.Title, excludeQuery)) continue;
+                    return piece;
+                }
+            }
+
+            return null;
+        }
+
+        static Bounds RemoteBounds(GameObject piece)
+        {
+            var renderers = piece.GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) return new Bounds(piece.transform.position, Vector3.one * 0.6f);
+            var b = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+            return b;
+        }
+
+        string PlanTargets(string room, string near, out int roomIndex, List<RemoteTarget> targets, out string where, string excludeQuery = null)
         {
             roomIndex = -1;
             where = "";
@@ -536,6 +581,44 @@ namespace VRoom
             else if (n.Contains("кут") || n.Contains("угол") || n.Contains("corner")) mode = "corner";
             else if (n.Contains("центр") || n.Contains("середин") || n.Contains("middle") || n.Contains("center")) mode = "center";
             else if (n.Contains("стин") || n.Contains("стен") || n.Contains("wall")) mode = "wall";
+            // "біля столу" / "напроти холодильника": the place is given by a piece that already stands in the apartment.
+            var reference = (mode.Length == 0 || mode == "wall") ? RemoteReference(near, excludeQuery) : null;
+            bool opposite = n.Contains("напрот") || n.Contains("навпрот") || n.Contains("opposite") || n.Contains("across");
+            Vector2 referenceCenter = Vector2.zero;
+            string referenceTitle = "";
+            if (reference != null)
+            {
+                var rb = RemoteBounds(reference);
+                referenceCenter = new Vector2(rb.center.x, rb.center.z);
+                referenceTitle = _info[reference].Title;
+                if (roomIndex < 0) roomIndex = RoomAtPoint(referenceCenter);
+            }
+
+            if (reference != null && !opposite && mode.Length == 0)
+            {
+                // Around the piece: each side, in the middle and a little to both ends, the front turned to the piece.
+                var rb = RemoteBounds(reference);
+                var half = new Vector2(rb.extents.x, rb.extents.z);
+                var sides = new[] { new Vector2(1f, 0f), new Vector2(-1f, 0f), new Vector2(0f, 1f), new Vector2(0f, -1f) };
+                var middle = roomIndex >= 0 ? _rooms[roomIndex].point : referenceCenter;
+                foreach (var offset in new[] { 0f, -0.45f, 0.45f })
+                    foreach (var side in sides)
+                    {
+                        var along = new Vector2(-side.y, side.x);
+                        float halfSide = Mathf.Abs(side.x) * half.x + Mathf.Abs(side.y) * half.y;
+                        float halfAlong = Mathf.Abs(along.x) * half.x + Mathf.Abs(along.y) * half.y;
+                        var point = referenceCenter + side * (halfSide + 0.45f) + along * (offset * halfAlong);
+                        var toPiece = referenceCenter - point;
+                        float score = (offset == 0f ? 0f : 1f) + Vector2.Distance(point, middle) * 0.1f + (roomIndex >= 0 && RoomAtPoint(point) != roomIndex ? 5f : 0f);
+                        targets.Add(new RemoteTarget { point = point, yaw = Mathf.Atan2(toPiece.x, toPiece.y) * Mathf.Rad2Deg, score = score });
+                    }
+
+                targets.Sort((a, b) => a.score.CompareTo(b.score));
+                where = (where.Length > 0 ? where + " " : "") + "біля «" + referenceTitle + "»";
+                return null;
+            }
+
+            if (reference != null && opposite) mode = "wall";
             if (mode.Length == 0 && roomIndex < 0) return null;   // no wish: the middle of the apartment
             if (mode.Length == 0) mode = "center";
 
@@ -554,6 +637,7 @@ namespace VRoom
                     if (mode == "window") score = RemoteDistanceToOpening(s.p, r, true) + (toDoor < 0.8f ? 5f : 0f);
                     else if (mode == "door") score = Mathf.Abs(toDoor - 1.2f) + (toDoor < 0.8f ? 5f : 0f);
                     else if (mode == "corner") score = (s.corner ? 0f : 3f) + (toDoor < 0.8f ? 5f : 0f);
+                    else if (reference != null && opposite) score = -Vector2.Distance(s.p, referenceCenter) + (toDoor < 0.8f ? 5f : 0f);   // the wall farthest from the piece
                     else score = toDoor < 0.8f ? 5f : 0f;
                     targets.Add(new RemoteTarget { point = s.p + s.n * 0.45f, yaw = Mathf.Atan2(s.n.x, s.n.y) * Mathf.Rad2Deg, score = score });
                 }
@@ -574,7 +658,7 @@ namespace VRoom
 
             targets.Clear();
             targets.AddRange(kept);
-            var phrase = mode == "window" ? "біля вікна" : mode == "door" ? "біля дверей" : mode == "corner" ? "у куті" : mode == "wall" ? "біля стіни" : "посередині";
+            var phrase = mode == "window" ? "біля вікна" : mode == "door" ? "біля дверей" : mode == "corner" ? "у куті" : mode == "wall" ? (reference != null && opposite ? "біля стіни навпроти «" + referenceTitle + "»" : "біля стіни") : "посередині";
             where = where.Length > 0 ? where + " " + phrase : phrase;
             return null;
         }

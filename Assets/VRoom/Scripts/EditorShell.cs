@@ -812,7 +812,7 @@ namespace VRoom
             _furnMenu = null;
             if (!open) { UpdateViewport(); return; }
 
-            var card = MakeRect("Furniture Window", Root, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-344f, -(TopH + 520f)), new Vector2(-24f, -(TopH + 24f)));
+            var card = MakeRect("Furniture Window", Root, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-344f, -(TopH + 590f)), new Vector2(-24f, -(TopH + 24f)));
             _furnMenu = card.gameObject;
             UpdateViewport();
             Fill(card, Panel, true);
@@ -824,6 +824,7 @@ namespace VRoom
             var lift = Row(body, 46f, 10f);
             Btn(lift, "Нижче", 46f, PanelHi, TextC, () => _b.UiLiftFurniture(-0.1f), 18f);
             Btn(lift, "Вище", 46f, PanelHi, TextC, () => _b.UiLiftFurniture(0.1f), 18f);
+            Tip(Btn(body, _b.SelectedFurnitureHung ? "Зняти зі стіни" : "Повісити на стіну", 46f, PanelHi, TextC, () => _b.UiHangOnWall(), 18f), "Притискає меблі до найближчої стіни й піднімає їх на 1,4 м. Меблі мають стояти поруч зі стіною. Повторне натискання опускає їх на підлогу.");
             Btn(body, "Видалити", 52f, PanelHi, Bad, () => _b.UiDeleteFurniture(), 21f);
             Btn(body, "Закрити", 46f, PanelHi, Muted, () => _b.CloseFurnitureMenu(), 18f);
         }

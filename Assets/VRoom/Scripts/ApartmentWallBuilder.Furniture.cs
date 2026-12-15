@@ -39,6 +39,9 @@ namespace VRoom
         Vector3 _carryFromPosition;
         float _carryFromTurn;
         float _carryTurn;
+        bool _ctrlHeld;
+        float _carryYFree;                   // the height the mouse asked for, before it clings to the level of a neighbour
+        float _liftMouseY = -1f;             // Ctrl held while carrying: where the mouse was, to lift by its movement
         float _carryY;                       // how high above the floor the carried piece hangs (a wall cabinet)
         Vector3 _carryLastValid;             // the last place of the carried piece where it could stand (Shift slides along walls from it)
         bool _carryHasValid;
@@ -81,7 +84,7 @@ namespace VRoom
         /// <summary>Lifts the carried or selected piece (a cabinet hangs on a wall) by this many metres, 0 to 2.5 m above the floor.</summary>
         public void UiLiftFurniture(float delta)
         {
-            if (_carry != null) { _carryY = Mathf.Clamp(_carryY + delta, 0f, 2.5f); return; }
+            if (_carry != null) { _carryY = Mathf.Clamp(_carryY + delta, 0f, 2.5f); _carryYFree = _carryY; return; }
             if (_selFurniture == null) return;
             var snapshot = Take();
             var pos = _selFurniture.transform.position;
@@ -246,10 +249,15 @@ namespace VRoom
             int failed = 0;
             try
             {
+                if (!AssetraCatalog.DeviceUrlsKnown)
+                {
+                    try { await AssetraCatalog.LoadAsync(); } catch (Exception) { }   // so a piece saved with the light file plays the full one on a computer
+                }
+
                 foreach (var piece in pieces)
                 {
                     GameObject root = null;
-                    try { root = await LoadPiece(piece.title, piece.url); }
+                    try { root = await LoadPiece(piece.title, AssetraCatalog.ForDevice(piece.url)); }
                     catch (Exception exception) { failed++; _failedPieces.Add(piece); Debug.LogWarning("Не вдалося відновити «" + piece.title + "»: " + exception.Message); }
                     if (this == null) return;
                     if (token != _restoreToken) { if (root != null) { Destroy(root); } return; }
@@ -385,6 +393,138 @@ namespace VRoom
             return inside;
         }
 
+        // Near the level of another hung piece the height clings to it (3 cm), so two cabinets can be put on one line.
+        float MagnetHeight(GameObject piece, float y)
+        {
+            float best = 0.03f, result = y;
+            foreach (var other in _furniture)
+            {
+                if (other == null || other == piece || other.transform.position.y < 0.05f) continue;
+                float level = other.transform.position.y;
+                if (Mathf.Abs(level - y) < best) { best = Mathf.Abs(level - y); result = level; }
+            }
+
+            return Mathf.Round(result * 100f) / 100f;
+        }
+
+        static Vector2 ToGui(Camera cam, Vector3 world)
+        {
+            var s = cam.WorldToScreenPoint(world);
+            return new Vector2(s.x, Screen.height - s.y);
+        }
+
+        // A spirit level for hung pieces: a line along the bottom edge of the carried or selected piece and of every other hung piece,
+        // so it is clear at a glance whether they hang at one height (green) or not (white), with the height written next to it.
+        void DrawLevelGuides(Camera cam, Event e)
+        {
+            var main = _carry != null ? _carry : _selFurniture;
+            if (main == null || !_info.TryGetValue(main, out var mi)) return;
+            float myY = main.transform.position.y;
+            if (myY < 0.05f && _carryY < 0.05f) return;
+            if (_levelStyle == null) _levelStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+            float s = Screen.height / 900f;
+            bool anyMatch = false;
+            foreach (var piece in _furniture)
+            {
+                if (piece == null || piece == main || piece.transform.position.y < 0.05f) continue;
+                if (Mathf.Abs(piece.transform.position.y - myY) < 0.015f) { anyMatch = true; break; }
+            }
+
+            void Level(GameObject piece, FurnitureInfo info, Color color, float width, bool label)
+            {
+                float y = piece.transform.position.y;
+                float half = info.Local.extents.x + 0.8f;
+                var a = piece.transform.TransformPoint(new Vector3(info.Local.center.x - half, 0f, info.Local.min.z));
+                var b = piece.transform.TransformPoint(new Vector3(info.Local.center.x + half, 0f, info.Local.min.z));
+                a.y = b.y = y;
+                var ga = ToGui(cam, a);
+                var gb = ToGui(cam, b);
+                Line(ga, gb, width * s, color);
+                if (label) GUI.Label(new Rect((ga.x + gb.x) * 0.5f - 60f * s, Mathf.Min(ga.y, gb.y) - 24f * s, 160f * s, 22f * s), y.ToString("0.00", CultureInfo.InvariantCulture) + " м", _levelStyle);
+            }
+
+            foreach (var piece in _furniture)
+            {
+                if (piece == null || piece == main || piece.transform.position.y < 0.05f || !_info.TryGetValue(piece, out var info)) continue;
+                bool same = Mathf.Abs(piece.transform.position.y - myY) < 0.015f;
+                Level(piece, info, same ? new Color(0.25f, 0.9f, 0.45f, 0.9f) : new Color(1f, 1f, 1f, 0.45f), same ? 3f : 2f, false);
+            }
+
+            Level(main, mi, anyMatch ? new Color(0.25f, 0.9f, 0.45f, 1f) : new Color(0.75f, 0.6f, 1f, 1f), 3f, true);
+            GUI.color = Color.white;
+        }
+
+        GUIStyle _levelStyle;
+
+        // Do two pieces share some height above the floor? (Only then can they be in each other's way.)
+        bool SameHeight(GameObject a, GameObject b)
+        {
+            if (!_info.TryGetValue(a, out var ia) || !_info.TryGetValue(b, out var ib)) return true;
+            float a0 = a.transform.position.y, a1 = a0 + ia.Local.size.y;
+            float b0 = b.transform.position.y, b1 = b0 + ib.Local.size.y;
+            return a0 < b1 - 0.02f && b0 < a1 - 0.02f;
+        }
+
+        /// <summary>True when the selected piece hangs above the floor (on a wall).</summary>
+        public bool SelectedFurnitureHung => _selFurniture != null && _selFurniture.transform.position.y > 0.05f;
+
+        /// <summary>
+        /// Hangs the selected piece on the nearest wall (flush against it, back to the wall, at 1.4 m or as high as it fits),
+        /// or takes a hung piece down to the floor again.
+        /// </summary>
+        public void UiHangOnWall()
+        {
+            if (_selFurniture == null || !_info.TryGetValue(_selFurniture, out var info)) return;
+            var piece = _selFurniture;
+            var before = piece.transform.position;
+            var yawBefore = piece.transform.eulerAngles.y;
+            var snapshot = Take();
+            string reason;
+            if (before.y > 0.05f)
+            {
+                piece.transform.position = new Vector3(before.x, 0f, before.z);
+                if (!CanStand(piece, out reason))
+                {
+                    piece.transform.position = before;
+                    Fail("Не опустити: " + reason);
+                }
+                else
+                {
+                    PushSnapshot(snapshot);
+                    Save();
+                    _error = false;
+                    _message = "Знято зі стіни.";
+                }
+
+                Version++;
+                return;
+            }
+
+            if (!WallSnap(piece, new Vector2(before.x, before.z), out var spot, out var yaw))
+            {
+                Fail("Підсуньте меблі ближче до стіни, щоб їх повісити.");
+                Version++;
+                return;
+            }
+
+            float height = Mathf.Clamp(1.4f, 0f, Mathf.Max(0f, 2.5f - info.Local.size.y));
+            piece.transform.SetPositionAndRotation(new Vector3(spot.x, height, spot.y), Quaternion.Euler(0f, yaw, 0f));
+            if (!CanStand(piece, out reason))
+            {
+                piece.transform.SetPositionAndRotation(before, Quaternion.Euler(0f, yawBefore, 0f));
+                Fail("Так не повісити: " + reason);
+            }
+            else
+            {
+                PushSnapshot(snapshot);
+                Save();
+                _error = false;
+                _message = "Повішено на стіну на висоті " + height.ToString("0.00", CultureInfo.InvariantCulture) + " м. Кнопки «Нижче» і «Вище» змінюють висоту.";
+            }
+
+            Version++;
+        }
+
         // May this piece stand where it is: inside the apartment, clear of the walls, clear of other furniture.
         bool CanStand(GameObject piece, out string reason)
         {
@@ -417,6 +557,7 @@ namespace VRoom
             foreach (var other in _furniture)
             {
                 if (other == null || other == piece) continue;
+                if (!SameHeight(piece, other)) continue;   // a piece hung high on a wall passes over the low ones, and the other way round
                 if (Overlap(area, Footprint(other))) { reason = "Тут уже стоять інші меблі."; return false; }
             }
 
@@ -436,6 +577,7 @@ namespace VRoom
             _carryFromTurn = piece.transform.eulerAngles.y;
             _carryTurn = _carryFromTurn;
             _carryY = piece.transform.position.y;
+            _carryYFree = _carryY;
             _carryManualTurn = false;
             _carryLastValid = piece.transform.position;
             _carryHasValid = existing;
@@ -476,7 +618,7 @@ namespace VRoom
                 _selInner = -1;
                 _selOp = false;
                 _error = false;
-                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити. R або , . повертають на 90°; права кнопка та тягніння повертає вільно; PageUp/PageDown піднімають; Delete видаляє.";
+                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити. R або , . повертають на 90°; права кнопка та тягніння повертає вільно; затисніть Ctrl і рухайте мишку вгору-вниз, щоб підняти чи опустити (або PageUp/PageDown); Delete видаляє.";
             }
 
             Version++;
@@ -647,13 +789,33 @@ namespace VRoom
 
             var ray = cam.ScreenPointToRay(new Vector3(e.mousePosition.x, Screen.height - e.mousePosition.y, 0f));
 
+            // Ctrl is followed by its own key events: a repaint does not always tell the modifiers
+            if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.LeftControl || e.keyCode == KeyCode.RightControl)) _ctrlHeld = true;
+            else if (e.type == EventType.KeyUp && (e.keyCode == KeyCode.LeftControl || e.keyCode == KeyCode.RightControl)) _ctrlHeld = false;
+            else if (e.type != EventType.Repaint && e.type != EventType.Layout) _ctrlHeld = e.control;
+
             if (e.type == EventType.Repaint)
             {
                 if (_carry != null)
                 {
-                    if (!overUi && ray.direction.y < -1e-4f)
+                    if (_ctrlHeld)
                     {
-                        var hit = ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
+                        // Ctrl: the mouse moves the piece up and down instead of across the floor
+                        if (_liftMouseY >= 0f)
+                        {
+                            _carryYFree = Mathf.Clamp(_carryYFree + (_liftMouseY - e.mousePosition.y) * 0.004f, 0f, 2.5f);   // not rounded here: a slow mouse moves less than a centimetre a frame
+                            _carryY = MagnetHeight(_carry, _carryYFree);
+                        }
+                        _liftMouseY = e.mousePosition.y;
+                        var held = _carry.transform.position;
+                        _carry.transform.position = new Vector3(held.x, _carryY, held.z);
+                    }
+                    else if (!overUi && ray.direction.y < -1e-4f)
+                    {
+                        _liftMouseY = -1f;
+                        // the piece follows the cursor at its own height: a hung piece lands where it is pointed at, not behind it
+                        float lift = Mathf.Min(_carryY, ray.origin.y - 0.1f);
+                        var hit = ray.origin + ray.direction * ((lift - ray.origin.y) / ray.direction.y);
                         // like in The Sims: a grid, and near a wall the piece turns its back to it and stands flush; Alt places it freely
                         var p = e.alt ? new Vector2(hit.x, hit.z) : SnapPoint(new Vector2(hit.x, hit.z));
                         if (!e.alt && !_carryManualTurn && WallSnap(_carry, p, out var snapped, out var snapYaw)) { p = snapped; _carryTurn = snapYaw; }
@@ -676,6 +838,7 @@ namespace VRoom
                 }
 
                 RefreshFrames();
+                DrawLevelGuides(cam, e);
             }
 
             if (e.type == EventType.KeyDown && !typing)

@@ -77,6 +77,14 @@ namespace VRoom
             return string.Join(", ", parts);
         }
 
+        static readonly Dictionary<string, string> DeviceUrl = new Dictionary<string, string>();   // either version of a model -> the one this device plays
+
+        /// <summary>The version of a model this device plays: a piece saved with the light file gets the full one on a computer and the other way round.</summary>
+        public static string ForDevice(string url) => url != null && DeviceUrl.TryGetValue(url, out var best) ? best : url;
+
+        /// <summary>True once <see cref="LoadAsync"/> has run, so <see cref="ForDevice"/> knows the models.</summary>
+        public static bool DeviceUrlsKnown => DeviceUrl.Count > 0;
+
         /// <summary>All models of the Assetra collection <see cref="CollectionSlug"/>.</summary>
         public static async Task<List<Item>> LoadAsync()
         {
@@ -116,6 +124,12 @@ namespace VRoom
             }
 
             items.Sort((a, b) => string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase));
+            foreach (var item in items)
+            {
+                DeviceUrl[item.ModelUrl] = item.PlayUrl;
+                if (!string.IsNullOrEmpty(item.LowModelUrl)) DeviceUrl[item.LowModelUrl] = item.PlayUrl;
+            }
+
             return items;
         }
 

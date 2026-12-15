@@ -13,7 +13,7 @@ namespace VRoom
     public partial class ApartmentWallBuilder
     {
         /// <summary>pos = centre of the opening along the wall from the wall's start, sill = height of the bottom edge.</summary>
-        [System.Serializable] struct Opening { public float pos, width, sill, height; public bool window; }
+        [System.Serializable] struct Opening { public float pos, width, sill, height; public bool window; public bool closed, hingeEnd, swingBack; }   // a door: closed or open, hinge at the end of the opening, swings to the other side of the wall
 
         const float DoorWidth = 0.9f, DoorHeight = 2.1f;
         const float WindowWidth = 1.2f, WindowSill = 0.9f, WindowHeight = 1.4f;
@@ -22,6 +22,7 @@ namespace VRoom
         readonly string[] _place = { "0.9", "2.1", "1.2", "0.9", "1.4" };
 
         int _openTool;                     // 0 = none, 1 = door, 2 = window
+        bool _placeHingeEnd, _placeSwingBack;   // how the next door is hung: hinge side and the side it swings to
         bool _selOp;                       // an opening is selected
         int _selOpKind, _selOpWall, _selOpIdx;   // wall kind (1 exterior, 2 interior), its index, index of the opening in it
         string _opW = "", _opPos = "", _opSill = "", _opH = "";
@@ -153,13 +154,16 @@ namespace VRoom
         /// A wall from t0 to t1 along the line that starts at o: solid boxes between the openings, below and above each of
         /// them, and for every opening its fittings (a door leaf, or a window frame and glass).
         /// </summary>
-        void WallBoxes(MeshBox solid, Vector2 o, Vector2 dir, float t0, float t1, float half, float h, Opening[] ops)
+        void WallBoxes(MeshBox solid, Vector2 o, Vector2 dir, float t0, float t1, float half, float h, Opening[] ops, int kind = 0, int wall = -1)
         {
-            var list = new List<Opening>(OpsOrEmpty(ops));
-            list.Sort((x, y) => x.pos.CompareTo(y.pos));
+            var src = OpsOrEmpty(ops);
+            var order = new List<int>();
+            for (int k = 0; k < src.Length; k++) order.Add(k);
+            order.Sort((x, y) => src[x].pos.CompareTo(src[y].pos));
             float cursor = t0;
-            foreach (var op in list)
+            foreach (int opIndex in order)
             {
+                var op = src[opIndex];
                 float lo = Mathf.Max(op.pos - op.width * 0.5f, t0);
                 float hi = Mathf.Min(op.pos + op.width * 0.5f, t1);
                 if (hi - lo < 0.1f || lo < cursor - 1e-4f) continue;
@@ -181,11 +185,8 @@ namespace VRoom
                 }
                 else
                 {
-                    // the door leaf, open about 70 degrees, hinged at the start of the opening
-                    var normal = new Vector2(-dir.y, dir.x);
-                    float angle = 70f * Mathf.Deg2Rad;
-                    var leaf = dir * Mathf.Cos(angle) + normal * Mathf.Sin(angle);
-                    AddBox(_fitWood, o + dir * lo, leaf, 0f, hi - lo - 0.03f, 0.02f, 0f, Mathf.Max(0.2f, top - 0.03f));
+                    // the door leaf is an object of its own (it turns on its hinge when the door is opened or closed)
+                    _doorSpecs.Add(new DoorSpec { kind = kind, wall = wall, idx = opIndex, o = o, dir = dir, lo = lo, hi = hi, height = Mathf.Max(0.2f, top - 0.03f), op = op });
                 }
 
                 cursor = hi;
@@ -194,15 +195,155 @@ namespace VRoom
             AddBox(solid, o, dir, cursor, t1, half, 0f, h);
         }
 
+        sealed class DoorSpec { public int kind, wall, idx; public Vector2 o, dir; public float lo, hi, height; public Opening op; }
+        sealed class DoorObj { public DoorSpec spec; public Transform pivot; public float angle, target; }
+
+        const float DoorOpenAngle = 88f;
+        readonly List<DoorSpec> _doorSpecs = new List<DoorSpec>();
+        readonly List<DoorObj> _doorObjs = new List<DoorObj>();
+        GameObject _doorsRoot;
+        Material _doorMaterial;
+
         void BeginFittings()
         {
             _fitGlass = new MeshBox();
             _fitWood = new MeshBox();
+            _doorSpecs.Clear();
+        }
+
+        // The direction (in the plan) of the leaf of a door that is open by this angle.
+        static Vector2 DoorLeafDir(Opening op, Vector2 dir, float angleDeg)
+        {
+            var closedDir = op.hingeEnd ? -dir : dir;
+            var n = new Vector2(-dir.y, dir.x) * (op.swingBack ? -1f : 1f);
+            float a = angleDeg * Mathf.Deg2Rad;
+            return closedDir * Mathf.Cos(a) + n * Mathf.Sin(a);
+        }
+
+        static Vector2 DoorHinge(DoorSpec d) => d.o + d.dir * (d.op.hingeEnd ? d.hi : d.lo);
+
+        void PoseDoor(DoorObj d)
+        {
+            var hinge = DoorHinge(d.spec);
+            var l = DoorLeafDir(d.spec.op, d.spec.dir, d.angle);
+            d.pivot.localPosition = new Vector3(hinge.x, 0f, hinge.y);
+            d.pivot.localRotation = Quaternion.LookRotation(new Vector3(l.x, 0f, l.y));
+        }
+
+        void BuildDoors()
+        {
+            if (_doorsRoot != null) Destroy(_doorsRoot);
+            _doorsRoot = null;
+            _doorObjs.Clear();
+            if (_doorSpecs.Count == 0) return;
+            _doorsRoot = new GameObject("Doors");
+            _doorsRoot.transform.SetParent(transform, false);
+            if (_doorMaterial == null)
+            {
+                _doorMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+                _doorMaterial.color = new Color(0.55f, 0.38f, 0.24f);
+                TwoSided(_doorMaterial);
+            }
+
+            foreach (var spec in _doorSpecs)
+            {
+                var go = new GameObject("Door", typeof(MeshFilter), typeof(MeshRenderer));
+                go.transform.SetParent(_doorsRoot.transform, false);
+                var box = new MeshBox();
+                AddBox(box, Vector2.zero, new Vector2(0f, 1f), 0f, spec.hi - spec.lo - 0.03f, 0.02f, 0f, spec.height);   // along the local z axis from the hinge
+                go.GetComponent<MeshFilter>().sharedMesh = box.ToMesh("Door");
+                go.GetComponent<MeshRenderer>().sharedMaterial = _doorMaterial;
+                var d = new DoorObj { spec = spec, pivot = go.transform, target = spec.op.closed ? 0f : DoorOpenAngle };
+                d.angle = d.target;
+                PoseDoor(d);
+                _doorObjs.Add(d);
+            }
+        }
+
+        // Every frame: the doors turn towards open or closed.
+        void UpdateDoors()
+        {
+            foreach (var d in _doorObjs)
+            {
+                if (Mathf.Approximately(d.angle, d.target)) continue;
+                d.angle = Mathf.MoveTowards(d.angle, d.target, 260f * Time.deltaTime);
+                PoseDoor(d);
+            }
+        }
+
+        DoorObj DoorOf(int kind, int wall, int idx)
+        {
+            foreach (var d in _doorObjs) if (d.spec.kind == kind && d.spec.wall == wall && d.spec.idx == idx) return d;
+            return null;
+        }
+
+        // Opens a door that is closed and closes one that is open.
+        void ToggleDoor(int kind, int wall, int idx)
+        {
+            var ops = OpsOf(kind, wall);
+            if (idx < 0 || idx >= ops.Length || ops[idx].window) return;
+            var copy = (Opening[])ops.Clone();
+            copy[idx].closed = !copy[idx].closed;
+            SetOps(kind, wall, copy);
+            var d = DoorOf(kind, wall, idx);
+            if (d != null) { d.spec.op = copy[idx]; d.target = copy[idx].closed ? 0f : DoorOpenAngle; }
+            Save();
+            _error = false;
+            _message = copy[idx].closed ? "Двері зачинено." : "Двері відчинено.";
+            Version++;
+        }
+
+        // The door the mouse points at in the 3D view (its leaf, as it stands now), or null.
+        DoorObj PickDoor(Vector2 guiPoint)
+        {
+            var cam = Camera.main;
+            if (cam == null || _doorObjs.Count == 0) return null;
+            var ray = cam.ScreenPointToRay(new Vector3(guiPoint.x, Screen.height - guiPoint.y, 0f));
+            DoorObj best = null;
+            float bestT = float.MaxValue;
+            foreach (var d in _doorObjs)
+            {
+                var hinge = DoorHinge(d.spec);
+                var l = DoorLeafDir(d.spec.op, d.spec.dir, d.angle);
+                var h3 = new Vector3(hinge.x, 0f, hinge.y);
+                var l3 = new Vector3(l.x, 0f, l.y);
+                var n3 = new Vector3(-l.y, 0f, l.x);
+                float denom = Vector3.Dot(ray.direction, n3);
+                if (Mathf.Abs(denom) < 1e-4f) continue;
+                float t = Vector3.Dot(h3 - ray.origin, n3) / denom;
+                if (t <= 0f || t > 60f) continue;
+                var p = ray.origin + ray.direction * t;
+                float u = Vector3.Dot(p - h3, l3);
+                float len = d.spec.hi - d.spec.lo;
+                if (u < -0.12f || u > len + 0.12f || p.y < -0.05f || p.y > d.spec.height + 0.1f) continue;
+                if (t < bestT) { bestT = t; best = d; }
+            }
+
+            return best;
+        }
+
+        // In the walk: the nearest door within reach is opened or closed (the E key).
+        void ToggleNearestDoor()
+        {
+            var cam = Camera.main;
+            if (cam == null) return;
+            var me = new Vector2(cam.transform.position.x, cam.transform.position.z);
+            DoorObj best = null;
+            float bestD = 2.2f;
+            foreach (var d in _doorObjs)
+            {
+                var mid = d.spec.o + d.spec.dir * ((d.spec.lo + d.spec.hi) * 0.5f);
+                float dist = Vector2.Distance(me, mid);
+                if (dist < bestD) { bestD = dist; best = d; }
+            }
+
+            if (best != null) ToggleDoor(best.spec.kind, best.spec.wall, best.spec.idx);
         }
 
         // Makes the objects for the door leaves, the window frames and the panes, after the walls were built.
         void BuildFittings()
         {
+            BuildDoors();
             if (_fitGlassObject != null) Destroy(_fitGlassObject);
             if (_fitWoodObject != null) Destroy(_fitWoodObject);
             _fitGlassObject = null;
@@ -235,6 +376,7 @@ namespace VRoom
         {
             if (_fitGlassObject != null) _fitGlassObject.SetActive(on);
             if (_fitWoodObject != null) _fitWoodObject.SetActive(on);
+            if (_doorsRoot != null) _doorsRoot.SetActive(on);
         }
 
         // ---------------------------------------------------------------- walking: doors are passages
@@ -245,7 +387,7 @@ namespace VRoom
             var gaps = new List<Vector2>();
             foreach (var op in OpsOrEmpty(ops))
             {
-                if (!op.window && op.sill < 0.15f) gaps.Add(new Vector2(op.pos - op.width * 0.5f, op.pos + op.width * 0.5f));
+                if (!op.window && !op.closed && op.sill < 0.15f) gaps.Add(new Vector2(op.pos - op.width * 0.5f, op.pos + op.width * 0.5f));
             }
 
             gaps.Sort((x, y) => x.x.CompareTo(y.x));
@@ -315,7 +457,7 @@ namespace VRoom
             if (w > len - 0.1f) { error = "Стіна закоротка для такого отвору."; return false; }
             float pos = Mathf.Clamp(Mathf.Round(t / SnapStep) * SnapStep, w * 0.5f + 0.05f, len - w * 0.5f - 0.05f);
             if (OverlapsOthers(kind, index, pos, w, -1)) { error = "Тут уже є отвір."; return false; }
-            op = new Opening { pos = pos, width = w, sill = sill, height = h, window = window };
+            op = new Opening { pos = pos, width = w, sill = sill, height = h, window = window, hingeEnd = !window && _placeHingeEnd, swingBack = !window && _placeSwingBack };
             return true;
         }
 
@@ -380,12 +522,7 @@ namespace VRoom
                         var g0 = WorldToGui(cam, p0);
                         var g1 = WorldToGui(cam, p1);
                         Line(g0, g1, (sel ? 11f : 8f) * s, color);
-                        if (!op.window)
-                        {
-                            // the open leaf, drawn as a thin line from the hinge
-                            var normal = new Vector2(-dir.y, dir.x);
-                            Line(g0, WorldToGui(cam, p0 + normal * op.width), 2f * s, color);
-                        }
+                        if (!op.window) DrawDoorSwing(cam, p0, p1, dir, op, s, color);
                     }
                 }
             }
@@ -401,8 +538,31 @@ namespace VRoom
                 ghost = new Opening { pos = t, width = Mathf.Max(0.3f, w), window = window };
             }
 
-            OpeningSpan(kindHit, idx, ghost, out var q0, out var q1, out _);
+            OpeningSpan(kindHit, idx, ghost, out var q0, out var q1, out var qdir);
             Line(WorldToGui(cam, q0), WorldToGui(cam, q1), 11f * s, ok ? new Color(1f, 1f, 1f, 0.75f) : new Color(1f, 0.35f, 0.35f, 0.8f));
+            if (!window)
+            {
+                ghost.hingeEnd = _placeHingeEnd;
+                ghost.swingBack = _placeSwingBack;
+                DrawDoorSwing(cam, q0, q1, qdir, ghost, s, new Color(1f, 1f, 1f, 0.9f));
+            }
+        }
+
+        // A door in the plan: the leaf (open or closed) from the hinge, and the quarter circle it sweeps.
+        void DrawDoorSwing(Camera cam, Vector2 p0, Vector2 p1, Vector2 dir, Opening op, float s, Color color)
+        {
+            var hinge = op.hingeEnd ? p1 : p0;
+            float len = Vector2.Distance(p0, p1);
+            var faint = new Color(color.r, color.g, color.b, 0.5f);
+            var prev = WorldToGui(cam, hinge + DoorLeafDir(op, dir, 0f) * len);
+            for (int i = 1; i <= 12; i++)
+            {
+                var q = WorldToGui(cam, hinge + DoorLeafDir(op, dir, 90f * i / 12f) * len);
+                Line(prev, q, 1.5f * s, faint);
+                prev = q;
+            }
+
+            Line(WorldToGui(cam, hinge), WorldToGui(cam, hinge + DoorLeafDir(op, dir, op.closed ? 0f : 90f) * len), 3f * s, color);
         }
 
         // Returns true when the event was used by an opening tool or by selecting an opening.
@@ -518,7 +678,7 @@ namespace VRoom
 
             PushUndo();
             var copy = (Opening[])ops.Clone();
-            copy[_selOpIdx] = new Opening { pos = pos, width = w, sill = sill, height = h, window = old.window };
+            copy[_selOpIdx] = new Opening { pos = pos, width = w, sill = sill, height = h, window = old.window, closed = old.closed, hingeEnd = old.hingeEnd, swingBack = old.swingBack };
             SetOps(_selOpKind, _selOpWall, copy);
             _error = false;
             _message = (old.window ? "Вікно" : "Двері") + " змінено.";
@@ -561,6 +721,33 @@ namespace VRoom
                 : "Клацни стіну або отвір, щоб змінити його.";
             _error = false;
             Version++;
+        }
+
+        // how the next door is hung (while the door tool is on)
+        public bool PlaceHingeEnd => _placeHingeEnd;
+        public bool PlaceSwingBack => _placeSwingBack;
+        public void FlipPlaceHinge() { _placeHingeEnd = !_placeHingeEnd; Version++; }
+        public void FlipPlaceSwing() { _placeSwingBack = !_placeSwingBack; Version++; }
+
+        // the selected door: how it is hung now, and changing it
+        public bool SelectedDoorClosed => OpeningValid() && OpsOf(_selOpKind, _selOpWall)[_selOpIdx].closed;
+        public void UiToggleSelectedDoor() { if (OpeningValid()) ToggleDoor(_selOpKind, _selOpWall, _selOpIdx); }
+        public void UiFlipSelectedHinge() => ChangeSelectedDoor(false);
+        public void UiFlipSelectedSwing() => ChangeSelectedDoor(true);
+
+        void ChangeSelectedDoor(bool swing)
+        {
+            if (!OpeningValid()) return;
+            var ops = OpsOf(_selOpKind, _selOpWall);
+            if (ops[_selOpIdx].window) return;
+            PushUndo();
+            var copy = (Opening[])ops.Clone();
+            if (swing) copy[_selOpIdx].swingBack = !copy[_selOpIdx].swingBack;
+            else copy[_selOpIdx].hingeEnd = !copy[_selOpIdx].hingeEnd;
+            SetOps(_selOpKind, _selOpWall, copy);
+            _error = false;
+            _message = swing ? "Двері тепер відкриваються в інший бік." : "Петлі переставлено на інший бік.";
+            Rebuild();
         }
 
         public string GetPlace(int i) => _place[i];

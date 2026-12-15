@@ -130,7 +130,7 @@ namespace VRoom
         }
 
         public void SetPlan(bool on) { if (Ready && on != _plan2D) TogglePlan(); Version++; }
-        public void SetViewMode(int mode) { if (Ready) SetMode((CamMode)mode); Version++; }
+        public void SetViewMode(int mode) { if (Ready) { if ((CamMode)mode == CamMode.Walk && !_plan2D) { RequestWalk(); return; } SetMode((CamMode)mode); } Version++; }
 
         // ---------------------------------------------------------------- history and walls
 

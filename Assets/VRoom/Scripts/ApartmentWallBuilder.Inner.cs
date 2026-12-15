@@ -37,23 +37,24 @@ namespace VRoom
         static readonly float[][] FlatContour =
         {
             new[] { 12.46f, 2.7f, 90f }, new[] { 6.43f, 2.7f, 270f }, new[] { 0.40f, 1.1f, 90f }, new[] { 1.68f, 1.1f, 90f },
-            new[] { 3.46f, 1.1f, 90f }, new[] { 0.57f, 1.1f, 270f }, new[] { 8.52f, 2.7f, 180f }, new[] { 1.98f, 1.1f, 90f },
-            new[] { 3.61f, 1.1f, 90f }, new[] { 1.10f, 1.1f, 270f }, new[] { 3.93f, 2.7f, 90f },
+            new[] { 3.15f, 1.1f, 90f }, new[] { 0.57f, 1.1f, 270f }, new[] { 8.83f, 2.7f, 180f }, new[] { 1.98f, 1.1f, 90f },
+            new[] { 3.43f, 1.1f, 90f }, new[] { 1.10f, 1.1f, 270f }, new[] { 4.11f, 2.7f, 90f },
         };
 
         // Interior walls, whole (doors are cut into them below): x1, z1, x2, z2, thickness.
         static readonly float[][] FlatWalls =
         {
-            new[] { 0.00f, 4.11f, 9.71f, 4.11f, 0.12f },    // 0: under the bedrooms
+            new[] { 0.00f, 4.11f, 9.71f, 4.11f, 0.15f },    // 0: under the bedrooms
             new[] { 0.88f, 4.11f, 0.88f, 7.54f, 0.30f },    // 1: bedroom / left balcony
-            new[] { 6.09f, 4.11f, 6.09f, 7.54f, 0.10f },    // 2: between the bedrooms
-            new[] { 9.71f, 4.11f, 9.71f, 7.54f, 0.10f },    // 3: bedroom / kitchen
+            new[] { 6.09f, 4.11f, 6.09f, 7.54f, 0.15f },    // 2: between the bedrooms
+            new[] { 9.71f, 4.11f, 9.71f, 6.43f, 0.15f },    // 3: bedroom / kitchen (one line and one thickness with wall 8)
             new[] { 9.71f, 6.43f, 12.46f, 6.43f, 0.30f },   // 4: kitchen / right balcony
-            new[] { 4.99f, 0.00f, 4.99f, 4.11f, 0.10f },    // 5: living room / bathroom and hall
-            new[] { 6.87f, 0.00f, 6.87f, 2.68f, 0.17f },    // 6: bathroom / hall
-            new[] { 4.99f, 2.68f, 6.87f, 2.68f, 0.10f },    // 7: top of the bathroom
-            new[] { 9.66f, 0.00f, 9.66f, 4.11f, 0.20f },    // 8: hall / WC and kitchen
-            new[] { 9.66f, 1.75f, 12.46f, 1.75f, 0.20f },   // 9: WC / kitchen
+            new[] { 4.99f, 0.00f, 4.99f, 4.11f, 0.15f },    // 5: living room / bathroom and hall
+            new[] { 6.87f, 0.00f, 6.87f, 2.68f, 0.15f },    // 6: bathroom / hall
+            new[] { 4.99f, 2.68f, 6.87f, 2.68f, 0.15f },    // 7: top of the bathroom
+            new[] { 9.71f, 0.00f, 9.71f, 4.11f, 0.15f },    // 8: hall / WC and kitchen
+            new[] { 9.71f, 1.75f, 12.46f, 1.75f, 0.15f },   // 9: WC / kitchen
+            new[] { 9.71f, 6.43f, 9.71f, 7.54f, 0.30f },    // 10: bedroom / right balcony (as thick as the balcony parapet it continues into)
         };
 
         // Doors and windows: wall kind (1 exterior, 2 interior), wall index, centre from the wall's start, width, window (1) or door (0).
@@ -69,8 +70,8 @@ namespace VRoom
             new[] { 2f, 1f, 1.55f, 0.80f, 0f },     // left balcony
             new[] { 2f, 4f, 0.50f, 0.75f, 0f },     // right balcony
             new[] { 1f, 10f, 1.65f, 1.20f, 1f },    // living room window
-            new[] { 1f, 6f, 6.80f, 1.30f, 1f },     // left bedroom window
-            new[] { 1f, 6f, 1.10f, 1.80f, 1f },     // right bedroom window
+            new[] { 1f, 6f, 7.11f, 1.30f, 1f },     // left bedroom window
+            new[] { 1f, 6f, 1.41f, 1.80f, 1f },     // right bedroom window
             new[] { 1f, 1f, 4.60f, 1.20f, 1f },     // kitchen window
             new[] { 2f, 1f, 0.65f, 0.90f, 1f },     // window to the left balcony
             new[] { 2f, 4f, 1.30f, 0.70f, 1f },     // window to the right balcony
@@ -136,17 +137,18 @@ namespace VRoom
             var dir = (b - a).normalized;
             if (dir.sqrMagnitude < 1e-6f || !_closed || _walls.Count < 3) return;
             var pts = Points();
-            var newA = ExtendToOuterWall(a, -dir, pts);
-            var newB = ExtendToOuterWall(b, dir, pts);
+            var newA = ExtendToOuterWall(a, -dir, pts, _walls, w.height);
+            var newB = ExtendToOuterWall(b, dir, pts, _walls, w.height);
             a = newA;
             b = newB;
         }
 
-        static Vector2 ExtendToOuterWall(Vector2 end, Vector2 dir, List<Vector2> pts)
+        static Vector2 ExtendToOuterWall(Vector2 end, Vector2 dir, List<Vector2> pts, List<Wall> walls, float height)
         {
             float best = 1.3f;
             for (int i = 0; i + 1 < pts.Count; i++)
             {
+                if (i < walls.Count && walls[i].height < height - 0.01f) continue;   // a low parapet is not a wall to run into: the wall would stick out over the balcony
                 var c = pts[i];
                 var e = pts[i + 1] - c;
                 float denom = dir.x * e.y - dir.y * e.x;
@@ -160,6 +162,27 @@ namespace VRoom
             return best < 1.3f ? end + dir * best : end;
         }
 
+        // How far past its end point an interior wall is built: half the thickness of the wall it ends on (an exterior or
+        // another interior one), so it stops flush with that wall's far face. A free end is not extended.
+        float EndReach(Vector2 p, int self)
+        {
+            float reach = 0f;
+            for (int i = 0; i < _inner.Count; i++)
+            {
+                if (i == self) continue;
+                var o = _inner[i];
+                if (DistanceToSegment(p, new Vector2(o.x1, o.z1), new Vector2(o.x2, o.z2)) < 0.03f) reach = Mathf.Max(reach, o.thickness * 0.5f);
+            }
+
+            var pts = Points();
+            for (int i = 0; i + 1 < pts.Count; i++)
+            {
+                if (DistanceToSegment(p, pts[i], pts[i + 1]) < 0.03f) reach = Mathf.Max(reach, thickness * 0.5f);
+            }
+
+            return reach;
+        }
+
         void BuildInner()
         {
             if (_innerObject != null) Destroy(_innerObject);
@@ -167,15 +190,18 @@ namespace VRoom
             if (_inner.Count == 0) return;
 
             var solid = new MeshBox();
+            int innerIndex = -1;
             foreach (var w in _inner)
             {
+                innerIndex++;
                 var rawA = new Vector2(w.x1, w.z1);
                 var dir = (new Vector2(w.x2, w.z2) - rawA).normalized;
                 if (dir.sqrMagnitude < 1e-6f) continue;
                 InnerEnds(w, out var a, out var b);
                 float half = w.thickness * 0.5f;
-                // the ends overlap what they meet; the openings are measured from the wall's own start
-                WallBoxes(solid, rawA, dir, Vector2.Dot(a - rawA, dir) - half, Vector2.Dot(b - rawA, dir) + half, half, w.height, w.openings);
+                // An end goes as far as the far face of the wall it meets (not by its own half thickness, which stuck out of a
+                // thinner wall); the openings are measured from the wall's own start.
+                WallBoxes(solid, rawA, dir, Vector2.Dot(a - rawA, dir) - EndReach(a, innerIndex), Vector2.Dot(b - rawA, dir) + EndReach(b, innerIndex), half, w.height, w.openings, 2, innerIndex);
             }
 
             var mesh = solid.ToMesh("InteriorWalls");

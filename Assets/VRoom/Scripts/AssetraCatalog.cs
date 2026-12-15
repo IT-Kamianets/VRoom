@@ -21,7 +21,7 @@ namespace VRoom
             public string Id, Title, Category, CollectionId, ModelUrl, LowModelUrl, ImageUrl;
 
             /// <summary>The light (low-poly) version when the author uploaded one, else the full model.</summary>
-            public string PlayUrl => string.IsNullOrEmpty(LowModelUrl) ? ModelUrl : LowModelUrl;
+            public string PlayUrl => Application.isMobilePlatform && !string.IsNullOrEmpty(LowModelUrl) ? LowModelUrl : ModelUrl;   // the headset gets the light model, a computer the full-quality one
         }
 
         /// <summary>The slug of the Assetra collection whose models are shown in VRoom.</summary>

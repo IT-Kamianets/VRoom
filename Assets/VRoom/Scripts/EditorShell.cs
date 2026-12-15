@@ -138,6 +138,7 @@ namespace VRoom
         public void Init(ApartmentWallBuilder builder, TMP_FontAsset font)
         {
             _b = builder;
+            _b.AskHeight = AskHeight;
             _font = font;
             _b.UseShell = true;
             _b.PointerOverUi = () => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
@@ -292,11 +293,17 @@ namespace VRoom
             if (cam == null || _canvas == null) return;
             float k = _canvas.scaleFactor;
             float x0 = SideWidth * k / Screen.width;
-            float x1 = 1f - (RightW + (_coachRoot != null ? CoachDock : 0f)) * k / Screen.width;
+            // in the 2D plan the furniture window takes its own strip, so it never lies over the numbers of the plan
+            float furn = _furnMenu != null && _b != null && _b.Plan2D ? 352f : 0f;
+            float x1 = 1f - (RightW + (_coachRoot != null ? CoachDock : 0f) + furn) * k / Screen.width;
             float y0 = BottomH * k / Screen.height;
             float y1 = 1f - (TopH + ToolbarH) * k / Screen.height;
             var r = new Rect(x0, y0, Mathf.Max(0.05f, x1 - x0), Mathf.Max(0.05f, y1 - y0));
-            if (cam.rect != r) cam.rect = r;
+            if (cam.rect != r)
+            {
+                cam.rect = r;
+                if (_b != null && _b.Plan2D) _b.Reframe();   // the plan fits the strip that is left
+            }
         }
 
         // ---------------------------------------------------------------- building blocks
@@ -803,10 +810,11 @@ namespace VRoom
             _furnMenuSignature = signature;
             if (_furnMenu != null) Destroy(_furnMenu);
             _furnMenu = null;
-            if (!open) return;
+            if (!open) { UpdateViewport(); return; }
 
             var card = MakeRect("Furniture Window", Root, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-344f, -(TopH + 520f)), new Vector2(-24f, -(TopH + 24f)));
             _furnMenu = card.gameObject;
+            UpdateViewport();
             Fill(card, Panel, true);
             var body = Stack(card, "Body", 12f, new RectOffset(22, 22, 20, 20));
             Stretch(body);
@@ -986,6 +994,42 @@ namespace VRoom
             Text(body, text, 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 80f);
             Btn(body, yes, 62f, yesColor, Color.white, () => { CloseConfirm(); onYes?.Invoke(); }, 24f);
             Btn(body, "Скасувати", 56f, PanelHi, TextC, CloseConfirm, 22f);
+        }
+
+        // Full-screen question before a walk: the walker's height, so the camera sits at the right eye level.
+        void AskHeight(Action go)
+        {
+            if (_confirmDialog != null) return;
+            _b.HideGuiOverlay = true;
+            var dim = MakeRect("Height Dialog", Root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _confirmDialog = dim.gameObject;
+            Fill(dim, new Color(0.06f, 0.05f, 0.14f, 0.97f), false);
+            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-380f, -250f), new Vector2(380f, 250f));
+            var body = Stack(card, "Body", 18f, new RectOffset(36, 36, 20, 20));
+            Stretch(body);
+            Text(body, "Ваш зріст", 48f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 70f);
+            Text(body, "Камера підлаштується під нього, щоб ви бачили квартиру на своєму рівні очей.", 24f, new Color(0.8f, 0.8f, 0.9f), FontStyles.Normal, TextAlignmentOptions.Center, 76f);
+            string typed = ((int)_b.PersonHeightCm).ToString();
+            var field = Field(body, "Зріст, см", typed, 72f, v => typed = v);
+            var error = Text(body, "", 22f, Hex("FF8A8A"), FontStyles.Normal, TextAlignmentOptions.Center, 30f);
+            Action start = () =>
+            {
+                if (!float.TryParse(typed.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cm) || cm < 100f || cm > 220f)
+                {
+                    error.text = "Введіть зріст у сантиметрах: від 100 до 220.";
+                    return;
+                }
+
+                _b.PersonHeightCm = cm;
+                CloseConfirm();
+                if (!_sideHidden) { _sideHidden = true; ApplySide(); }   // the left side folds away for the walk
+                go?.Invoke();
+            };
+            field.onSubmit.AddListener(_ => start());
+            Btn(body, "Ок", 64f, Accent, Color.white, () => start(), 26f);
+            Btn(body, "Скасувати", 54f, PanelHi, TextC, CloseConfirm, 22f);
+            field.onFocusSelectAll = true;
+            StartCoroutine(FocusLater(field));
         }
 
         void CloseConfirm()
@@ -1450,6 +1494,8 @@ namespace VRoom
             {
                 WidthPresets(0, "0.7", "0.8", "0.9", "1.2");
                 FieldPair("Ширина, м", _b.GetPlace(0), v => _b.SetPlace(0, v), "Висота, м", _b.GetPlace(1), v => _b.SetPlace(1, v));
+                Tip(Btn(_leftBody, "Петлі з іншого боку", 44f, PanelHi, TextC, () => { _b.FlipPlaceHinge(); BuildLeft(); }, 18f), "На плані біла дуга показує, як відкриватимуться двері. Ця кнопка переставляє петлі на інший край отвору.");
+                Tip(Btn(_leftBody, "Відкривати в інший бік", 44f, PanelHi, TextC, () => { _b.FlipPlaceSwing(); BuildLeft(); }, 18f), "Двері відкриватимуться в кімнату з другого боку стіни. Бачите це по білій дузі біля курсору.");
             }
             else if (tool == 3)
             {
@@ -1465,6 +1511,13 @@ namespace VRoom
                 FieldPair("Ширина, м", ow, v => ow = v, "Від початку стіни, м", opos, v => opos = v);
                 if (window) FieldPair("Підвіконня, м", osill, v => osill = v, "Висота, м", oh, v => oh = v);
                 else FieldPair("Висота, м", oh, v => oh = v, null, null, null);
+                if (!window)
+                {
+                    Tip(Btn(_leftBody, _b.SelectedDoorClosed ? "Відчинити двері" : "Зачинити двері", 46f, Accent, Color.white, () => { _b.UiToggleSelectedDoor(); BuildLeft(); }, 19f), "Відчиняє чи зачиняє двері. У 3D те саме робить клацання по дверях, а в режимі ходьби клавіша E.");
+                    Tip(Btn(_leftBody, "Петлі з іншого боку", 44f, PanelHi, TextC, () => { _b.UiFlipSelectedHinge(); BuildLeft(); }, 18f), "Переставляє петлі на інший край отвору.");
+                    Tip(Btn(_leftBody, "Відкривати в інший бік", 44f, PanelHi, TextC, () => { _b.UiFlipSelectedSwing(); BuildLeft(); }, 18f), "Двері відкриватимуться в кімнату з другого боку стіни.");
+                }
+
                 Btn(_leftBody, "Застосувати", 52f, Accent, Color.white, () => _b.UiApplyOpening(ow, opos, osill, oh), 22f);
                 Btn(_leftBody, window ? "Видалити вікно" : "Видалити двері", 46f, PanelHi, Bad, () => { _b.UiDeleteOpening(); BuildLeft(); }, 20f);
             }

@@ -540,6 +540,7 @@ namespace VRoom
         void Update()
         {
             UpdateModes();
+            UpdateDoors();
             if (_page == Page.Editor && (_cur < 0 || _cur >= _projects.Count)) { _cur = -1; _page = Page.Projects; } // never stay on the editor without a project
             if (_pending == null) return;
             var action = _pending;
@@ -622,7 +623,7 @@ namespace VRoom
                 float len = Vector2.Distance(a, b);
                 var dir = (b - a).normalized;
                 if (dir.sqrMagnitude < 1e-6f) continue;
-                WallBoxes(solid, a, dir, -half, len + half, half, walls[i].height, walls[i].openings);
+                WallBoxes(solid, a, dir, -half, len + half, half, walls[i].height, walls[i].openings, 1, i);
             }
 
             return solid.ToMesh("ExteriorWalls");

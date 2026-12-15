@@ -12,7 +12,13 @@ namespace VRoom
     {
         enum CamMode { Overview, God, Walk }
 
-        const float EyeHeight = 1.65f;
+        float _heightCm = -1f;
+        /// <summary>The walker's own height in cm (asked before every walk, remembered between runs); the eyes are at 93% of it.</summary>
+        public float PersonHeightCm { get { if (_heightCm < 0f) _heightCm = PlayerPrefs.GetFloat("vroom.height", 160f); return _heightCm; } set { _heightCm = Mathf.Clamp(value, 100f, 220f); PlayerPrefs.SetFloat("vroom.height", _heightCm); } }
+        /// <summary>Set by the shell: shows a full-screen question for the height, then calls the action.</summary>
+        public System.Action<System.Action> AskHeight;
+        float EyeHeight => PersonHeightCm * 0.0093f;
+        public void RequestWalk() { if (AskHeight != null) AskHeight(() => { SetMode(CamMode.Walk); if (_camMode == CamMode.Walk) _visible = false; Version++; }); else SetMode(CamMode.Walk); }
         const float WalkSpeed = 2.2f;
         const float RunSpeed = 4.5f;
 
@@ -25,6 +31,8 @@ namespace VRoom
         GameObject _floor, _ceiling;
         bool _keyForward, _keyBack, _keyLeft, _keyRight, _keyRun, _looking;
         int _lookButton;
+        DoorObj _doorPress;       // the door under the mouse when the button went down: a click without a drag opens or closes it
+        Vector2 _pressPos;
         bool _keyTurnLeft, _keyTurnRight;   // Q and E turn the view like in The Sims 4
         float _topViewBackPitch = -1f;      // T: look from above, T again: back
         Vector2 _mouseGui;
@@ -146,9 +154,9 @@ namespace VRoom
             _walker.transform.SetParent(transform, false);
             _walker.transform.position = new Vector3(best.Value.x, 0f, best.Value.y);
             _controller = _walker.GetComponent<CharacterController>();
-            _controller.height = 1.8f;
+            _controller.height = PersonHeightCm * 0.01f;
             _controller.radius = 0.2f;
-            _controller.center = new Vector3(0f, 0.9f, 0f);
+            _controller.center = new Vector3(0f, PersonHeightCm * 0.005f, 0f);
 
             _walkYaw = 0f;
             _walkPitch = 0f;
@@ -216,7 +224,10 @@ namespace VRoom
                     case KeyCode.D: case KeyCode.RightArrow: _keyRight = down; break;
                     case KeyCode.LeftShift: case KeyCode.RightShift: _keyRun = down; break;
                     case KeyCode.Q: _keyTurnLeft = down; break;
-                    case KeyCode.E: _keyTurnRight = down; break;
+                    case KeyCode.E:
+                        _keyTurnRight = down;
+                        if (down && _camMode == CamMode.Walk) ToggleNearestDoor();   // in the walk E opens and closes the door nearby
+                        break;
                     case KeyCode.T:
                         if (down && _camMode == CamMode.God) ToggleTopView();
                         break;
@@ -234,10 +245,18 @@ namespace VRoom
             {
                 _looking = true;
                 _lookButton = e.button;
+                _doorPress = e.button == 0 ? PickDoor(e.mousePosition) : null;
+                _pressPos = e.mousePosition;
                 GUI.FocusControl(null);   // clicking the scene leaves the text fields, so W A S D move again
             }
             else if (e.rawType == EventType.MouseUp)
             {
+                if (_doorPress != null && _lookButton == 0 && Vector2.Distance(e.mousePosition, _pressPos) < 5f)
+                {
+                    ToggleDoor(_doorPress.spec.kind, _doorPress.spec.wall, _doorPress.spec.idx);
+                }
+
+                _doorPress = null;
                 _looking = false;
             }
             else if (e.type == EventType.MouseDrag && _looking)
@@ -595,7 +614,7 @@ namespace VRoom
             if (Tool(_button2, "Режим бога", !_plan2D && _camMode == CamMode.God)) _pending = () => SetMode(CamMode.God);
             if (Tool(_button2, "Ходьба", !_plan2D && _camMode == CamMode.Walk))
             {
-                _pending = () => { SetMode(CamMode.Walk); if (_camMode == CamMode.Walk) _visible = false; };
+                _pending = RequestWalk;
             }
 
             GUI.enabled = _undo.Count > 0;

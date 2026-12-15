@@ -76,12 +76,14 @@ namespace VRoom
             var extent = Vector2.Max(max - min, new Vector2(6f, 6f)) + new Vector2(2f, 2f);
             float s = Screen.height / 900f;
             float freeRight = Mathf.Clamp(1f - ReservedRightPx(s) / Screen.width, 0.35f, 0.95f);
-            float size = Mathf.Max(extent.x / (freeRight * 2f * cam.aspect), extent.y * 0.5f);
+            // the hint line at the bottom of the plan must not lie over the numbers either
+            const float freeBottom = 0.9f;
+            float size = Mathf.Max(extent.x / (freeRight * 2f * cam.aspect), extent.y * 0.5f / freeBottom);
             float visibleWidth = 2f * size * cam.aspect;
             cam.orthographic = true;
             cam.orthographicSize = size;
             cam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
-            cam.transform.position = new Vector3(centre.x + (0.5f - freeRight * 0.5f) * visibleWidth, 40f, centre.y);
+            cam.transform.position = new Vector3(centre.x + (0.5f - freeRight * 0.5f) * visibleWidth, 40f, centre.y - (1f - freeBottom) * 0.5f * 2f * size);
         }
 
         static Vector2 WorldToGui(Camera cam, Vector2 p)

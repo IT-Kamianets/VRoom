@@ -69,8 +69,13 @@ namespace VRoom
                 else
                 {
                     foreach (var target in targets)
-                        if (FindSpot(piece, target.point, hasAngle ? angle : target.yaw, out reason, roomIndex, 2)) { placed = true; break; }
-                    if (!placed) placed = FindSpot(piece, roomIndex >= 0 ? _rooms[roomIndex].point : Middle(), hasAngle ? angle : 0f, out reason, roomIndex, 40);
+                        if (FindSpot(piece, target.point, hasAngle ? angle : target.yaw, out reason, roomIndex, 2))
+                        {
+                            placed = true;
+                            if (target.hasWall) SnapToWall(piece, target.wall);
+                            break;
+                        }
+                    if (!placed && !_remoteSideAsked) placed = FindSpot(piece, roomIndex >= 0 ? _rooms[roomIndex].point : Middle(), hasAngle ? angle : 0f, out reason, roomIndex, 40);
                 }
 
                 if (!placed)
@@ -112,7 +117,13 @@ namespace VRoom
         /// that room is named, else preferably in the target room) goes to <paramref name="room"/> / <paramref name="near"/> as in
         /// <see cref="RemotePlaceAt"/>. When there is no free place the piece stays where it was.
         /// </summary>
-        public void RemoteMoveAt(string query, string from, string room, string near)
+        public void RemoteMoveAt(string query, string from, string room, string near) => RemoteMoveAt(query, from, room, near, 0f, false);
+
+        /// <summary>
+        /// Like the move above, and it can also turn the piece: <paramref name="turn"/> degrees on top of where it faces (90 = the other
+        /// side). With no room and no place the piece turns where it stands.
+        /// </summary>
+        public void RemoteMoveAt(string query, string from, string room, string near, float turn, bool hasTurn)
         {
             try
             {
@@ -153,9 +164,27 @@ namespace VRoom
                 var oldRotation = chosen.transform.rotation;
                 bool placed = false;
                 string reason = "";
-                foreach (var target in targets)
-                    if (FindSpot(chosen, target.point, target.yaw, out reason, toIndex, 2)) { placed = true; break; }
-                if (!placed) placed = FindSpot(chosen, toIndex >= 0 ? _rooms[toIndex].point : Middle(), oldRotation.eulerAngles.y, out reason, toIndex, 40);
+                float extraTurn = hasTurn ? turn : 0f;
+                bool turnOnly = hasTurn && string.IsNullOrWhiteSpace(room) && string.IsNullOrWhiteSpace(near);
+                if (turnOnly)
+                {
+                    // Only a turn was asked: the piece stays where it stands (a little aside when the new side does not fit).
+                    var here = new Vector2(oldPosition.x, oldPosition.z);
+                    placed = FindSpot(chosen, here, oldRotation.eulerAngles.y + extraTurn, out reason, RoomAtPoint(here), 6);
+                    if (!placed) reason = "Після повороту меблі не вміщаються. " + reason;
+                }
+                else
+                {
+                    foreach (var target in targets)
+                        // A moved piece keeps the way it faces; it turns only when the user asked for a turn.
+                        if (FindSpot(chosen, target.point, oldRotation.eulerAngles.y + extraTurn, out reason, toIndex, 2))
+                        {
+                            placed = true;
+                            if (target.hasWall) SnapToWall(chosen, target.wall);
+                            break;
+                        }
+                    if (!placed && !_remoteSideAsked) placed = FindSpot(chosen, toIndex >= 0 ? _rooms[toIndex].point : Middle(), oldRotation.eulerAngles.y + extraTurn, out reason, toIndex, 40);
+                }
 
                 if (!placed)
                 {
@@ -165,9 +194,10 @@ namespace VRoom
                 }
 
                 var newPosition = chosen.transform.position;
+                float newYaw = chosen.transform.eulerAngles.y;
                 chosen.transform.SetPositionAndRotation(oldPosition, oldRotation);   // PushUndo remembers the old place
                 PushUndo();
-                chosen.transform.SetPositionAndRotation(newPosition, Quaternion.Euler(0f, chosen.transform.eulerAngles.y, 0f));
+                chosen.transform.SetPositionAndRotation(newPosition, Quaternion.Euler(0f, newYaw, 0f));
                 Save();
                 _error = false;
                 _message = "Меблі переміщено командою з чату.";
@@ -191,8 +221,25 @@ namespace VRoom
         }
 
         /// <summary>Removes the last placed piece that fits the words; with a room only a piece that stands in that room.</summary>
-        public void RemoteRemoveIn(string query, string room)
+        public void RemoteRemoveIn(string query, string room) => RemoteRemoveIn(query, room, false);
+
+        // The agent sometimes copies a line of the furniture list ("Білий обідній стіл at 0.95, 2.45"): drop the place, keep the name.
+        static string RemoteCleanQuery(string query)
         {
+            var parts = new List<string>();
+            foreach (var part in (query ?? "").Split('|'))
+            {
+                var cleaned = System.Text.RegularExpressions.Regex.Replace(part, @"\s*(\bat\b|\bх\b|\bx\b|в точці|у точці)?\s*[\(\[]?\s*-?\d+([.,]\d+)?\s*[,;]\s*-?\d+([.,]\d+)?.*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+                if (cleaned.Length > 0 && !parts.Contains(cleaned)) parts.Add(cleaned);
+            }
+
+            return parts.Count > 0 ? string.Join("|", parts) : (query ?? "");
+        }
+
+        /// <summary>Removes the last piece that fits the words, or every such piece when <paramref name="all"/> is set.</summary>
+        public void RemoteRemoveIn(string query, string room, bool all)
+        {
+            query = RemoteCleanQuery(query);
             int roomIndex = -1;
             if (!string.IsNullOrWhiteSpace(room))
             {
@@ -202,14 +249,23 @@ namespace VRoom
                 if (roomIndex < 0) { RemoteStatus = "error: Кімнати «" + room.Trim() + "» немає. На плані: " + RemoteRoomNamesText() + "."; return; }
             }
 
+            int removed = 0;
+            string lastTitle = "";
             for (int i = _furniture.Count - 1; i >= 0; i--)
             {
                 var piece = _furniture[i];
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
                 if (!TitleFits(info.Title, query)) continue;
                 if (roomIndex >= 0 && RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) != roomIndex) continue;
+                lastTitle = info.Title;
                 DeleteFurniture(piece);
-                RemoteStatus = "ok: «" + info.Title + "» видалено.";
+                removed++;
+                if (!all) break;
+            }
+
+            if (removed > 0)
+            {
+                RemoteStatus = removed == 1 ? "ok: «" + lastTitle + "» видалено." : "ok: Видалено «" + lastTitle + "»: " + removed + " шт.";
                 return;
             }
 
@@ -475,7 +531,22 @@ namespace VRoom
             return null;
         }
 
-        struct RemoteTarget { public Vector2 point; public float yaw; public float score; }
+        bool _remoteSideAsked;   // the last plan was "to the left of...": a place far from there would be a wrong answer
+
+        struct RemoteTarget { public Vector2 point; public float yaw; public float score; public Vector2 wall; public bool hasWall; }
+
+        // Pushes a piece that stands by a wall (inward = the direction from the wall into the room) right up to the wall,
+        // as far as it still may stand there: no gap between the piece and the wall.
+        void SnapToWall(GameObject piece, Vector2 inward)
+        {
+            var step = new Vector3(inward.x, 0f, inward.y) * 0.04f;
+            for (int i = 0; i < 25; i++)
+            {
+                var before = piece.transform.position;
+                piece.transform.position = before - step;
+                if (!CanStand(piece, out _) || !ClearOfOpenings(piece, out _)) { piece.transform.position = before; return; }
+            }
+        }
 
         // Other names for the rooms (any spelling, Russian, English): the beginnings of the words, folded like Fold does.
         static readonly string[][] RemoteRoomNames =
@@ -564,6 +635,7 @@ namespace VRoom
         {
             roomIndex = -1;
             where = "";
+            _remoteSideAsked = false;
             PrepareInfra();
             if (_gState == null || _rooms.Count == 0) return null;   // no rooms on the plan: the middle of the apartment
 
@@ -575,6 +647,20 @@ namespace VRoom
             }
 
             var n = Fold(near);
+
+            // "зліва від вікна", "праворуч від столу": the side is the one the camera sees, so it follows where the user looks from.
+            string sideWord = RemoteSideWord(n);
+            if (sideWord.Length > 0)
+            {
+                var found = PlanSideTargets(sideWord, n, near, roomIndex, targets, out var sideWhere, excludeQuery);
+                if (found)
+                {
+                    _remoteSideAsked = true;
+                    where = (where.Length > 0 ? where + " " : "") + sideWhere;
+                    return null;
+                }
+            }
+
             string mode = "";
             if (n.Contains("викн") || n.Contains("окн") || n.Contains("window")) mode = "window";
             else if (n.Contains("двер") || n.Contains("door")) mode = "door";
@@ -630,6 +716,17 @@ namespace VRoom
                 if (mode == "center") { targets.Add(new RemoteTarget { point = _rooms[r].point, yaw = 0f, score = 0f }); continue; }
                 if ((mode == "window" || mode == "door") && RemoteDistanceToOpening(_rooms[r].point, r, mode == "window") > 90f) continue;
 
+                if (mode == "window")
+                {
+                    // In the middle of each window of the room, the front to the room: these go first.
+                    foreach (var d in _iDoors)
+                    {
+                        if (!d.window || (d.ra != r && d.rb != r)) continue;
+                        var inward = d.ra == r ? d.n : -d.n;
+                        targets.Add(new RemoteTarget { point = d.mid + inward * 0.45f, yaw = Mathf.Atan2(inward.x, inward.y) * Mathf.Rad2Deg, score = -10f, wall = inward, hasWall = true });
+                    }
+                }
+
                 foreach (var s in _iSpots[r])
                 {
                     float score;
@@ -639,7 +736,7 @@ namespace VRoom
                     else if (mode == "corner") score = (s.corner ? 0f : 3f) + (toDoor < 0.8f ? 5f : 0f);
                     else if (reference != null && opposite) score = -Vector2.Distance(s.p, referenceCenter) + (toDoor < 0.8f ? 5f : 0f);   // the wall farthest from the piece
                     else score = toDoor < 0.8f ? 5f : 0f;
-                    targets.Add(new RemoteTarget { point = s.p + s.n * 0.45f, yaw = Mathf.Atan2(s.n.x, s.n.y) * Mathf.Rad2Deg, score = score });
+                    targets.Add(new RemoteTarget { point = s.p + s.n * 0.45f, yaw = Mathf.Atan2(s.n.x, s.n.y) * Mathf.Rad2Deg, score = score, wall = s.n, hasWall = true });
                 }
             }
 
@@ -663,6 +760,89 @@ namespace VRoom
             return null;
         }
 
+        // left / right / near (closer to the camera) / far (farther from the camera), or "" when the words name no side. n is folded.
+        static string RemoteSideWord(string n)
+        {
+            foreach (var w in n.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (w.StartsWith("лив", StringComparison.Ordinal) || w.StartsWith("злив", StringComparison.Ordinal) || w.StartsWith("лев", StringComparison.Ordinal) || w.StartsWith("слев", StringComparison.Ordinal) || w == "left") return "left";
+                if (w.StartsWith("прав", StringComparison.Ordinal) || w.StartsWith("справ", StringComparison.Ordinal) || w == "right") return "right";
+                if (w.StartsWith("ближч", StringComparison.Ordinal) || w == "front" || w == "near") return "near";
+                if (w.StartsWith("позад", StringComparison.Ordinal) || w.StartsWith("дали", StringComparison.Ordinal) || w.StartsWith("подальш", StringComparison.Ordinal) || w == "behind" || w == "far") return "far";
+            }
+
+            return "";
+        }
+
+        // Where the camera looks on the floor and where its right hand is (the plan view from above too).
+        static void RemoteCameraAxes(out Vector2 right, out Vector2 forward)
+        {
+            right = Vector2.right;
+            forward = Vector2.up;
+            var cam = Camera.main;
+            if (cam == null) return;
+            var r = new Vector2(cam.transform.right.x, cam.transform.right.z);
+            var f = new Vector2(cam.transform.forward.x, cam.transform.forward.z);
+            if (f.sqrMagnitude < 0.01f) f = new Vector2(cam.transform.up.x, cam.transform.up.z);
+            if (r.sqrMagnitude > 1e-4f) right = r.normalized;
+            if (f.sqrMagnitude > 1e-4f) forward = f.normalized;
+        }
+
+        // Places beside a window, a door or another piece, on the side the camera shows. False when nothing is named to count from.
+        bool PlanSideTargets(string side, string n, string near, int roomIndex, List<RemoteTarget> targets, out string where, string excludeQuery)
+        {
+            where = "";
+            RemoteCameraAxes(out var camRight, out var camForward);
+            var dir = side == "left" ? -camRight : side == "right" ? camRight : side == "near" ? -camForward : camForward;
+            string sideText = side == "left" ? "ліворуч" : side == "right" ? "праворуч" : side == "near" ? "ближче до камери" : "далі від камери";
+
+            bool window = n.Contains("викн") || n.Contains("окн") || n.Contains("window");
+            bool door = !window && (n.Contains("двер") || n.Contains("door"));
+            if (window || door)
+            {
+                foreach (var d in _iDoors)
+                {
+                    if (d.window != window) continue;
+                    if (roomIndex >= 0 && d.ra != roomIndex && d.rb != roomIndex) continue;
+                    int room = roomIndex >= 0 ? roomIndex : (d.ra >= 0 ? d.ra : d.rb);
+                    if (room < 0) continue;
+                    var inward = d.ra == room ? d.n : -d.n;
+                    // The way along the wall that goes to the wanted side. A wall seen edge-on by the camera has no left or right on the screen:
+                    // then the sides are those of a person who stands in the room and looks at the window.
+                    Vector2 along;
+                    if ((side == "left" || side == "right") && Mathf.Abs(Vector2.Dot(d.dir, camRight)) < 0.5f)
+                    {
+                        var personRight = new Vector2(-inward.y, inward.x);
+                        along = side == "right" ? personRight : -personRight;
+                    }
+                    else along = Vector2.Dot(d.dir, dir) >= 0f ? d.dir : -d.dir;
+                    foreach (var gap in new[] { 0.3f, 0.5f, 0.8f, 1.2f })
+                    {
+                        float dist = d.width * 0.5f + gap;
+                        targets.Add(new RemoteTarget { point = d.mid + along * dist + inward * 0.45f, yaw = Mathf.Atan2(inward.x, inward.y) * Mathf.Rad2Deg, score = gap, wall = inward, hasWall = true });
+                    }
+                }
+
+                if (targets.Count == 0) return false;
+                targets.Sort((a, b) => a.score.CompareTo(b.score));
+                where = sideText + (window ? " від вікна" : " від дверей");
+                return true;
+            }
+
+            var reference = RemoteReference(near, excludeQuery);
+            if (reference == null) return false;
+            var rb = RemoteBounds(reference);
+            var center = new Vector2(rb.center.x, rb.center.z);
+            var axis = Mathf.Abs(dir.x) >= Mathf.Abs(dir.y) ? new Vector2(Mathf.Sign(dir.x), 0f) : new Vector2(0f, Mathf.Sign(dir.y));   // pieces stand along the walls
+            float half = Mathf.Abs(axis.x) * rb.extents.x + Mathf.Abs(axis.y) * rb.extents.z;
+            float yaw = reference.transform.eulerAngles.y;
+            foreach (var gap in new[] { 0.5f, 0.7f, 1.0f })
+                targets.Add(new RemoteTarget { point = center + axis * (half + gap), yaw = yaw, score = gap });
+            targets.Sort((a, b) => a.score.CompareTo(b.score));
+            where = sideText + " від «" + _info[reference].Title + "»";
+            return true;
+        }
+
         Vector2 Middle()
         {
             var pts = Points();
@@ -670,6 +850,36 @@ namespace VRoom
             var sum = Vector2.zero;
             foreach (var p in pts) sum += p;
             return sum / pts.Count;
+        }
+
+        // Clearances for the chat: the swing of a door stays free on both sides, a tall piece does not cover a window.
+        const float RemoteDoorClear = 0.8f;
+        const float RemoteWindowClear = 0.3f;
+        const float RemoteTallPiece = 0.9f;
+
+        static Vector2[] OpeningZone(InfraDoor d, float depth)
+        {
+            var along = d.dir * (d.width * 0.5f + 0.1f);
+            var across = d.n * depth;
+            return new[] { d.mid - along - across, d.mid + along - across, d.mid + along + across, d.mid - along + across };
+        }
+
+        bool ClearOfOpenings(GameObject piece, out string reason)
+        {
+            reason = "";
+            if (_iDoors == null || _iDoors.Count == 0 || !_info.TryGetValue(piece, out var info)) return true;
+            var area = Footprint(piece);
+            bool tall = info.Local.size.y > RemoteTallPiece;
+            foreach (var d in _iDoors)
+            {
+                if (!d.window)
+                {
+                    if (Overlap(area, OpeningZone(d, RemoteDoorClear))) { reason = "Меблі заважали б відкривати двері."; return false; }
+                }
+                else if (tall && Overlap(area, OpeningZone(d, RemoteWindowClear))) { reason = "Високі меблі закривали б вікно."; return false; }
+            }
+
+            return true;
         }
 
         // Looks for a place around the wanted point, ring after ring, where the piece may stand.
@@ -686,7 +896,7 @@ namespace VRoom
                     var spot = around + new Vector2(Mathf.Cos(turn), Mathf.Sin(turn)) * (ring * step);
                     if (room >= 0 && RoomAtPoint(spot) != room) continue;
                     piece.transform.SetPositionAndRotation(new Vector3(spot.x, 0f, spot.y), Quaternion.Euler(0f, angle, 0f));
-                    if (CanStand(piece, out reason)) return true;
+                    if (CanStand(piece, out reason) && ClearOfOpenings(piece, out reason)) return true;
                 }
             }
 

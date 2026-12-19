@@ -122,8 +122,15 @@ desktop.ini
 # Google OAuth client (Desktop app) with its secret: each developer keeps their own copy
 /Assets/VRoom/Firebase/google-oauth-client.json
 /Assets/VRoom/Firebase/google-oauth-client.json.meta
+# The headset signs in with a code through a "TVs and Limited Input devices" client: its secret stays on this machine too
+/Assets/VRoom/Firebase/google-oauth-tv-client.json
+/Assets/VRoom/Firebase/google-oauth-tv-client.json.meta
 
 # Windows builds and installers (see RELEASING.md); the OAuth file is copied here only while building
 /Builds/
 /Assets/StreamingAssets/google-oauth-client.json
 /Assets/StreamingAssets/google-oauth-client.json.meta
+
+# Meta store upload: App ID/Secret and the downloaded utility stay on this machine
+/tools/quest/meta-app.local.json
+/tools/quest/ovr-platform-util.exe

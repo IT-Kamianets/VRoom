@@ -21,7 +21,7 @@ namespace VRoom
 
         [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
-        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public bool coachSeen; }
+        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public bool coachSeen; public string cloudStamp; public string id; public long revision, createdMs; }   // id, revision: the project in the account (vroom_projects/{id}) and the revision this computer last saw; cloudStamp: when it was last sent or taken (ApartmentWallBuilder.Cloud.cs)
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
@@ -52,24 +52,36 @@ namespace VRoom
 
         // ---------------------------------------------------------------- saving
 
+        // The open project's working lists go into its saved record.
+        void StoreOpenProject()
+        {
+            var project = _projects[_cur];
+            project.walls = _walls;
+            project.closed = _closed;
+            project.ox = _origin.x;
+            project.oz = _origin.y;
+            project.h0 = _h0;
+            project.inner = _inner;
+            project.rooms = _roomLabels;
+            project.infra = _infra;
+            project.infraMode = _infraMode;
+            if (!FurnitureLoading) project.furniture = CollectFurniture();   // while pieces are still being restored the saved list stays as it is
+        }
+
         void Save()
         {
-            if (VrMode) return;   // the VR version keeps no project files
+            if (VrMode)
+            {
+                // the VR version keeps no project files: a project from the account goes back to the account
+                if (!_vrCloud || _cur < 0 || _cur >= _projects.Count) return;
+                StoreOpenProject();
+                CloudQueue(_projects[_cur]);
+                return;
+            }
+
             try
             {
-                if (_cur >= 0 && _cur < _projects.Count)
-                {
-                    _projects[_cur].walls = _walls;
-                    _projects[_cur].closed = _closed;
-                    _projects[_cur].ox = _origin.x;
-                    _projects[_cur].oz = _origin.y;
-                    _projects[_cur].h0 = _h0;
-                    _projects[_cur].inner = _inner;
-                    _projects[_cur].rooms = _roomLabels;
-                    _projects[_cur].infra = _infra;
-                    _projects[_cur].infraMode = _infraMode;
-                    if (!FurnitureLoading) _projects[_cur].furniture = CollectFurniture();   // while pieces are still being restored the saved list stays as it is
-                }
+                if (_cur >= 0 && _cur < _projects.Count) StoreOpenProject();
                 // an empty draft ("continue without a project") is not written to the file until something is built in it
                 var saved = new List<Project>();
                 int savedCur = -1;
@@ -82,6 +94,7 @@ namespace VRoom
                 }
 
                 System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
+                if (savedCur >= 0) CloudQueue(saved[savedCur]);   // a copy in the account, for the headset
             }
             catch (System.Exception e) { Debug.LogWarning("Не вдалося зберегти проєкти: " + e.Message); }
         }
@@ -153,6 +166,7 @@ namespace VRoom
             _message = _closed ? "Контур замкнено: " + _walls.Count + " стін." : (_walls.Count > 0 ? "Продовжуй зі стіни №" + (_walls.Count + 1) + "." : "");
             Rebuild();
             RestoreFurniture(savedFurniture);
+            if (!VrMode) { CloudPull(index); LiveFollowOpen(index); }   // the headset may have changed it since; a watching headset shows it
         }
 
         void CreateProject()
@@ -485,7 +499,7 @@ namespace VRoom
         void Start()
         {
             CreateBackdrop();
-            if (VrMode) { StartVrDemo(); return; }
+            if (VrMode) return;   // VRViewer picks what to build: the demo apartment or a project from the cloud
             Load();
         }
 

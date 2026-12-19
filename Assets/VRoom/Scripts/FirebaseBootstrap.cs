@@ -97,6 +97,7 @@ namespace VRoom
                 var token = await _firebase.Auth.GetIdTokenAsync();
                 try
                 {
+                    foreach (var project in await VroomCloud.ListMineAsync()) await VroomCloud.DeleteAsync(project.id);   // the account's apartments go with it
                     await _firebase.Firestore.DeleteAsync(EngineFirebase.UsersCollection + "/" + uid + "/" + EngineFirebase.ProgressCollection + "/projects");
                     await _firebase.Firestore.DeleteAsync(EngineFirebase.UsersCollection + "/" + uid);
                 }

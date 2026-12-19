@@ -1,0 +1,58 @@
+{
+  "$comment": "Machine-readable description of how VRoom uses Firebase. Human version: https://vroom.itkamianets.com/documentation.html. Change it together with docs/firestore.rules and docs/documentation.html, in one pull request.",
+  "format": 1,
+  "firebaseProject": "vroom-8ef42",
+  "rules": {
+    "url": "https://vroom.itkamianets.com/firestore.rules",
+    "source": "docs/firestore.rules in https://github.com/IT-Kamianets/VRoom",
+    "publishedAs": "ONE rule set for the whole Firebase project: merge, never replace (other apps keep their blocks there)",
+    "ownedBlocks": ["users/{uid}", "users/{uid}/progress/{key}", "scenes/{sceneId}", "vroom_projects/{projectId}", "vroom_listings/{listingId}", "vroom_config/{docId}"],
+    "functions": ["signedIn", "webId", "superUser", "listingPath", "listingOwner", "listingViewer", "projectOwner"]
+  },
+  "collections": [
+    { "path": "vroom_projects/{projectId}", "writtenBy": ["vroom", "web-editor"], "purpose": "one apartment; scene is a 3D ITKP scene document" },
+    { "path": "vroom_listings/{listingId}", "writtenBy": ["web-editor"], "purpose": "a group of projects in the web editor with who may see them; VRoom never writes it" },
+    { "path": "vroom_config/access", "writtenBy": ["console, by hand"], "purpose": "{ superUids: string[] }: the super accounts" },
+    { "path": "users/{uid}/progress/projects", "writtenBy": ["vroom (old builds)"], "purpose": "old project list, kept updated while old builds are in use, then dropped" },
+    { "path": "users/{uid}/progress/vrLive", "writtenBy": ["vroom"], "purpose": "which project the computer shows the headset ('View in VR')" }
+  ],
+  "projectDocument": {
+    "name": "string",
+    "ownerUid": "string: Firebase uid of the creator, or 'web-<id>' for a web editor user; never changes",
+    "listingId": "string | null: set by the web editor; VRoom keeps whatever is there",
+    "scene": "map: 3D ITKP scene 1.1.0 plus metadata.properties.vroom on every object",
+    "revision": "integer: +1 on every save; a save is accepted only if the revision is still the one the project was opened with",
+    "createdAt": "integer: ms since 1970-01-01 UTC",
+    "updatedAt": "integer: ms since 1970-01-01 UTC",
+    "updatedBy": "string: uid of the last writer",
+    "app": "'vroom' | 'web': which app wrote the last version"
+  },
+  "scene": {
+    "schemaVersion": "1.1.0",
+    "units": "meters",
+    "coordinateSystem": "right-handed-y-up",
+    "planToItkp": "plan (x, y, z) -> ITKP (x, y, -z); VRoom fields in metadata.properties.vroom stay in plan space",
+    "sourceOfTruth": "metadata.properties.vroom (readers rebuild a project only from it)",
+    "parts": ["apartment", "exterior", "inner", "opening", "room", "piece", "infra"],
+    "derivedAndSkipped": ["floor"]
+  },
+  "queries": [
+    { "what": "a player's projects", "query": "collection vroom_projects where ownerUid == uid, order by updatedAt desc", "index": "composite: ownerUid + updatedAt" }
+  ],
+  "accounts": {
+    "players": "Firebase Auth (email, Google); ownerUid = uid",
+    "webEditorUsers": "custom tokens: uid 'web-<id>', claim wid, claim webAdmin=true for admins",
+    "superAccount": "uid listed in vroom_config/access.superUids; reads and writes every project"
+  },
+  "checklist": [
+    { "id": "code-save", "group": "VRoom app", "text": "Save every project to vroom_projects/{id} as a scene document", "status": "done" },
+    { "id": "code-list", "group": "VRoom app", "text": "List a player's projects from Firestore (ownerUid query)", "status": "done" },
+    { "id": "code-revision", "group": "VRoom app", "text": "Save with a revision check; on a conflict take the newer version", "status": "done" },
+    { "id": "code-legacy", "group": "VRoom app", "text": "Keep users/{uid}/progress/projects updated for old builds", "status": "done" },
+    { "id": "code-never", "group": "VRoom app", "text": "Never write listingId of an existing project or vroom_listings", "status": "done" },
+    { "id": "console-rules", "group": "Firebase console", "text": "Merge docs/firestore.rules into the published rules and test in the Rules Playground", "status": "manual" },
+    { "id": "console-index", "group": "Firebase console", "text": "Create the composite index vroom_projects: ownerUid + updatedAt", "status": "manual" },
+    { "id": "console-super", "group": "Firebase console", "text": "Create the super account and vroom_config/access { superUids }", "status": "manual" },
+    { "id": "test-roundtrip", "group": "Test", "text": "Round trip VRoom <-> web editor loses no walls, openings, rooms, furniture or networks", "status": "manual" }
+  ]
+}

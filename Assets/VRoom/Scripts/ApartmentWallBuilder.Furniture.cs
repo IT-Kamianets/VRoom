@@ -289,8 +289,7 @@ namespace VRoom
         {
             var frame = new GameObject("SelectionFrame");
             frame.transform.SetParent(parent, false);
-            material = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default"));
-            material.color = FrameSelected;
+            material = VrPaint.Solid(FrameSelected);   // a shader found only by name is missing from a Quest build
             const float margin = 0.04f, width = 0.06f, y = 0.04f;
             float x0 = local.min.x - margin, x1 = local.max.x + margin, z0 = local.min.z - margin, z1 = local.max.z + margin;
             var shared = material;

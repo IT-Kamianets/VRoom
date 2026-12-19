@@ -92,7 +92,14 @@ namespace VRoom
         {
             name = (name ?? "").Trim();
             int i = _projects.FindIndex(p => p.name == name);
-            if (i >= 0) OpenProject(i); else CreateProjectNamed(name);
+            if (i >= 0) { OpenProject(i); return; }
+            if (CloudReady) OpenFromAccountOrCreate(name); else CreateProjectNamed(name);
+        }
+
+        // Not on this computer: the account may have it (another computer, the headset, the web editor), else it is new.
+        async void OpenFromAccountOrCreate(string name)
+        {
+            if (!await OpenFromAccount(name) && this != null) CreateProjectNamed(name);
         }
         /// <summary>True while the open project is an unnamed draft that is not saved yet.</summary>
         public bool IsDraft => Ready && _projects[_cur].draft;

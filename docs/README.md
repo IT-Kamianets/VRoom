@@ -8,6 +8,7 @@
 
 - [Презентація](https://vroom.itkamianets.com/presentation/) — файл [`presentation/index.html`](presentation/index.html)
 - [Опис дипломних робіт (Крістіна та Аліна)](DIPLOMA.md)
+- [Документація: Firebase, правила й формат проєктів](documentation.html) — єдине місце правил Firestore: [`firestore.rules`](firestore.rules) (змінюються pull request-ом), машинний опис [`vroom-firebase.json`](vroom-firebase.json)
 
 ## Бізнес-логіка продукту
 

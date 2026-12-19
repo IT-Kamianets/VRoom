@@ -20,13 +20,14 @@ namespace VRoom
     }
 
     /// <summary>
-    /// The signed-in player's VRoom projects. They are kept in the player's own saved progress
-    /// (<c>users/{uid}/progress/projects</c>), which the Firestore rules already allow, so they follow the player to
-    /// any device. A project is only its id and name for now; the room itself will be saved under it later.
+    /// The signed-in player's VRoom projects: the documents of <c>vroom_projects</c> whose <c>ownerUid</c> is the player (the
+    /// shared project format of docs/documentation.html, also opened by the web editor). The room itself is saved by the editor
+    /// (ApartmentWallBuilder.Cloud.cs); here a project is created, listed and deleted. The old list in
+    /// <c>users/{uid}/progress/projects</c> is still kept up to date for builds that read it.
     /// </summary>
     public class ProjectStore
     {
-        private const string Key = "projects";
+        private const string LegacyKey = "projects";
         private const int MaxNameLength = 40;
 
         private readonly EngineFirebase _firebase;
@@ -40,12 +41,14 @@ namespace VRoom
 
         public async Task LoadAsync()
         {
-            var list = await _firebase.LoadProgressAsync(Key, new ProjectList());
+            var remote = await VroomCloud.ListMineAsync();
             Items.Clear();
-            if (list?.items != null)
+            foreach (var project in remote)
             {
-                Items.AddRange(list.items);
+                Items.Add(new ProjectInfo { id = project.id, name = project.name, createdAt = VroomCloud.IsoOf(project.createdAt) });
             }
+
+            Items.Sort((a, b) => string.CompareOrdinal(a.createdAt, b.createdAt));   // the screens list the oldest first, like before
         }
 
         public async Task<ProjectInfo> CreateAsync(string name)
@@ -61,34 +64,30 @@ namespace VRoom
                 name = name.Substring(0, MaxNameLength);
             }
 
-            var project = new ProjectInfo { id = Guid.NewGuid().ToString("N"), name = name, createdAt = DateTime.UtcNow.ToString("o") };
-            Items.Add(project);
-            try
-            {
-                await SaveAsync();
-            }
-            catch
-            {
-                Items.Remove(project);
-                throw;
-            }
+            var id = Guid.NewGuid().ToString("N");
+            var saved = await VroomCloud.SaveAsync(id, name, ApartmentWallBuilder.EmptyScene(id, name), 0);
+            if (saved == null) throw new InvalidOperationException("Проєкт з таким кодом уже є.");
 
+            var project = new ProjectInfo { id = id, name = name, createdAt = VroomCloud.IsoOf(saved.updatedAt) };
+            Items.Add(project);
+            await SaveLegacyAsync();
             return project;
         }
 
-        /// <summary>Renames the account's project with this name; does nothing when the account has none like it.</summary>
+        /// <summary>Only the old list gets the new name here: the account's project takes it from the editor's next save.</summary>
         public async Task RenameByNameAsync(string oldName, string newName)
         {
             var project = Items.Find(p => p.name == oldName);
             if (project == null) return;
             project.name = (newName ?? "").Trim();
-            await SaveAsync();
+            await SaveLegacyAsync();
         }
 
-        public Task DeleteByNameAsync(string name)
+        public async Task DeleteByNameAsync(string name)
         {
             var project = Items.Find(p => p.name == name);
-            return project == null ? Task.CompletedTask : DeleteAsync(project.id);
+            if (project == null) return;
+            await DeleteAsync(project.id);
         }
 
         public async Task DeleteAsync(string id)
@@ -99,22 +98,21 @@ namespace VRoom
                 return;
             }
 
-            var index = Items.IndexOf(project);
-            Items.RemoveAt(index);
-            try
-            {
-                await SaveAsync();
-            }
-            catch
-            {
-                Items.Insert(index, project);
-                throw;
-            }
+            await VroomCloud.DeleteAsync(id);
+            Items.Remove(project);
+            await SaveLegacyAsync();
         }
 
-        private Task SaveAsync()
+        // The list that builds before the shared format read; a failure here must not fail the real save.
+        private async Task SaveLegacyAsync()
         {
-            return _firebase.SaveProgressAsync(Key, new ProjectList { items = new List<ProjectInfo>(Items) });
+            try
+            {
+                await _firebase.SaveProgressAsync(LegacyKey, new ProjectList { items = new List<ProjectInfo>(Items) });
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 }

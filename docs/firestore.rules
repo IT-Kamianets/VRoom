@@ -1,0 +1,142 @@
+rules_version = '2';
+
+// VRoom Firestore rules: THE ONE place where they are kept and changed (change them with a pull request to the
+// IT-Kamianets/VRoom repository; this file is published at https://vroom.itkamianets.com/firestore.rules and described at
+// https://vroom.itkamianets.com/documentation.html).
+//
+// The Firebase project vroom-8ef42 has ONE published rule set for all its apps (VRoom, the web editor, Assetra and the
+// older `interiors` blocks). Never replace the published set with this file as it is: open Firebase console ->
+// Firestore Database -> Rules and merge the functions and `match` blocks below into it, keeping everything that is
+// already there that this file does not mention.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- helpers ----
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // The web user id of the caller, or '' for VRoom players and guests.
+    function webId() {
+      return signedIn() ? request.auth.token.get('wid', '') : '';
+    }
+
+    function superUser() {
+      let access = /databases/$(database)/documents/vroom_config/access;
+      return signedIn() && (
+        request.auth.token.get('webAdmin', false) == true ||
+        (exists(access) && request.auth.uid in get(access).data.get('superUids', []))
+      );
+    }
+
+    function listingPath(id) {
+      return /databases/$(database)/documents/vroom_listings/$(id);
+    }
+
+    function listingOwner(id) {
+      return id is string && webId() != '' && exists(listingPath(id))
+        && get(listingPath(id)).data.ownerId == webId();
+    }
+
+    // A public listing: everyone, guests too. A private one: its owner and its viewers.
+    function listingViewer(id) {
+      return id is string && exists(listingPath(id)) && (
+        get(listingPath(id)).data.visibility == 'public' ||
+        (webId() != '' && (
+          get(listingPath(id)).data.ownerId == webId() ||
+          webId() in get(listingPath(id)).data.viewers
+        ))
+      );
+    }
+
+    function projectOwner(data) {
+      return signedIn() && data.ownerUid == request.auth.uid;
+    }
+
+    // ---- players: profile and saved progress (the old project list and the "view in VR" target live here) ----
+
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+
+      match /progress/{key} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    // ---- scenes of the engine packages: signed-in players read, the owner writes ----
+
+    match /scenes/{sceneId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // ---- vroom_projects/{projectId}: one apartment; `scene` is a 3D ITKP scene document ----
+
+    match /vroom_projects/{projectId} {
+      // A missing document has no resource: without `resource == null` reading it (a save asks first whether the
+      // project exists) fails with PERMISSION_DENIED instead of "not found". It reveals nothing.
+      allow get: if superUser()
+        || resource == null
+        || projectOwner(resource.data)
+        || listingViewer(resource.data.get('listingId', null));
+
+      // Lists: super accounts see everything, players list their own (where ownerUid == uid).
+      allow list: if superUser() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if superUser() || (
+        projectOwner(request.resource.data) && (
+          request.resource.data.get('listingId', null) == null ||
+          listingOwner(request.resource.data.listingId)
+        )
+      );
+
+      // The creator and the owner of the linked listing may change a project. ownerUid never changes;
+      // listingId may stay, be cleared, or point at a listing the caller owns.
+      allow update: if superUser() || (
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        (projectOwner(resource.data) || listingOwner(resource.data.get('listingId', null))) &&
+        (
+          request.resource.data.get('listingId', null) == resource.data.get('listingId', null) ||
+          request.resource.data.get('listingId', null) == null ||
+          listingOwner(request.resource.data.listingId)
+        )
+      );
+
+      allow delete: if superUser() || projectOwner(resource.data);
+    }
+
+    // ---- vroom_listings/{listingId}: a group of projects in the web editor, with its access settings ----
+    // Created by the web editor's backend; its owner manages visibility, viewers and projects. VRoom never writes here.
+
+    match /vroom_listings/{listingId} {
+      allow get: if superUser() || resource.data.visibility == 'public' || (
+        webId() != '' && (resource.data.ownerId == webId() || webId() in resource.data.viewers)
+      );
+      allow list: if superUser();
+      allow create: if false;
+      allow update: if superUser() || (
+        webId() != '' &&
+        resource.data.ownerId == webId() &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        request.resource.data.visibility in ['private', 'public'] &&
+        request.resource.data.viewers is list &&
+        request.resource.data.viewers.size() <= 200 &&
+        request.resource.data.projectIds is list
+      );
+      allow delete: if superUser();
+    }
+
+    // ---- vroom_config/access: { superUids: [...] }, edited by hand in the console ----
+
+    match /vroom_config/{docId} {
+      allow read: if superUser();
+      allow write: if false;
+    }
+  }
+}

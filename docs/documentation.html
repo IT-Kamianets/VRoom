@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VRoom — Документація: Firebase, правила та формат проєктів</title>
+<meta name="description" content="Єдине місце для правил Firestore VRoom, формату проєктів (3D ITKP) і чекліста налаштування Firebase. Правила читаються програмами за адресою /firestore.rules.">
+<link rel="icon" href="favicon.png">
+<link rel="alternate" type="text/plain" href="firestore.rules" title="Firestore rules">
+<link rel="alternate" type="application/json" href="vroom-firebase.json" title="VRoom Firebase manifest">
+<style>
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:#0b0b18;color:#e9e6f5;font-family:Arial,sans-serif;line-height:1.65}
+.layout{max-width:1100px;margin:auto;padding:40px 22px 80px;display:grid;grid-template-columns:210px 1fr;gap:44px}
+nav.toc{position:sticky;top:24px;align-self:start;font-size:13px}
+nav.toc a{display:block;padding:5px 0;color:#9891ac;text-decoration:none}
+nav.toc a:hover{color:#fff}
+nav.toc .home{color:#c5b0ff;font-weight:700;margin-bottom:12px}
+main{min-width:0}
+h1{font-size:32px;margin:0 0 6px}
+h2{font-size:22px;margin:46px 0 10px;color:#c5b0ff}
+h3{font-size:16px;margin:24px 0 6px;color:#ddd3ff}
+p,li{font-size:15px;color:#cfc9e2}
+a{color:#9ab4ff}
+.muted{color:#9891ac;font-size:13px}
+code{background:#1a1730;border:1px solid #ffffff12;border-radius:5px;padding:1px 6px;font-size:13px;color:#e4dcff}
+pre{background:#12101f;border:1px solid #ffffff14;border-radius:10px;padding:16px;overflow:auto;font-size:12.5px;line-height:1.5;max-height:560px}
+pre code{background:none;border:0;padding:0}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin:10px 0}
+th,td{border:1px solid #ffffff14;padding:8px 10px;text-align:left;vertical-align:top;color:#cfc9e2}
+th{background:#171428;color:#ddd3ff}
+.box{border:1px solid #a183ff35;background:#a183ff0d;border-radius:10px;padding:14px 18px;margin:16px 0}
+.box.warn{border-color:#ffb86c55;background:#ffb86c0e}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.btn{display:inline-block;padding:9px 16px;font-size:13px;font-weight:600;border:1px solid #ffffff25;border-radius:8px;background:#ffffff06;color:#fff;text-decoration:none;cursor:pointer;font-family:inherit}
+.btn:hover{background:#ffffff12}
+.btn.primary{background:linear-gradient(115deg,#9269ef,#5877ed);border-color:#b596ff55}
+.check{list-style:none;padding:0;margin:8px 0}
+.check li{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid #ffffff0d}
+.check input{margin-top:5px;accent-color:#9269ef;width:17px;height:17px;flex:none}
+.check li.done span{color:#8ecbb1}
+.tag{font-size:11px;border:1px solid #ffffff25;border-radius:20px;padding:1px 8px;margin-left:6px;color:#9891ac;white-space:nowrap}
+.progress{height:8px;background:#1a1730;border-radius:6px;overflow:hidden;margin:6px 0 4px}
+.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#9269ef,#5877ed)}
+@media(max-width:860px){.layout{grid-template-columns:1fr}nav.toc{position:static;display:flex;flex-wrap:wrap;gap:4px 16px}nav.toc .home{width:100%}}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="Зміст">
+<a class="home" href="./">← VRoom</a>
+<a href="#why">Навіщо</a>
+<a href="#collections">Колекції</a>
+<a href="#project">Документ проєкту</a>
+<a href="#scene">Сцена 3D ITKP</a>
+<a href="#rules">Правила Firestore</a>
+<a href="#super">Супер-акаунт</a>
+<a href="#checklist">Чекліст</a>
+<a href="#process">Як змінити правила</a>
+<a href="#machines">Для програм</a>
+</nav>
+
+<main>
+<h1>Документація: Firebase і формат проєктів</h1>
+<p class="muted">Firebase-проєкт <code>vroom-8ef42</code>. Ця сторінка і файли <a href="firestore.rules">firestore.rules</a> та <a href="vroom-firebase.json">vroom-firebase.json</a> — єдине місце, де описано і змінюється, як VRoom працює з базою даних.</p>
+
+<h2 id="why">Навіщо</h2>
+<p>Проєкти VRoom можна відкривати й у веб-редакторі (Three.js з пакетами 3D ITKP). Тому застосунок VRoom і веб-редактор тримають <b>одні й ті самі дані проєкту у Firestore</b>, у форматі сцени 3D ITKP. Раніше кімнати лежали лише в <code>apartment_projects.json</code> на комп’ютері, а у Firestore були тільки назви проєктів (<code>users/{uid}/progress/projects</code>).</p>
+<p>Правила доступу — публічна інформація (вони є в кожному Firebase-проєкті). Тому вони лежать тут, у репозиторії сайту, і змінюються через pull request.</p>
+
+<h2 id="collections">Колекції</h2>
+<table>
+<tr><th>Шлях</th><th>Хто пише</th><th>Що це</th></tr>
+<tr><td><code>vroom_projects/{projectId}</code></td><td>VRoom, веб-редактор</td><td>одна квартира (нижче)</td></tr>
+<tr><td><code>vroom_listings/{listingId}</code></td><td>тільки веб-редактор</td><td>група проєктів у веб-редакторі: хто може їх бачити</td></tr>
+<tr><td><code>vroom_config/access</code></td><td>вручну, в консолі</td><td><code>{ superUids: string[] }</code> — супер-акаунти</td></tr>
+<tr><td><code>users/{uid}/progress/projects</code></td><td>VRoom (старі збірки)</td><td>старий список проєктів; оновлюється, доки є старі збірки</td></tr>
+<tr><td><code>users/{uid}/progress/vrLive</code></td><td>VRoom</td><td>який проєкт комп’ютер показує в окулярах («Переглянути у VR»)</td></tr>
+</table>
+<p>VRoom ніколи не пише в <code>vroom_listings</code> і не змінює поле <code>listingId</code> існуючого проєкту.</p>
+
+<h2 id="project">Документ проєкту</h2>
+<pre><code>// vroom_projects/{projectId}
+{
+  "name": "Квартира 3А",
+  "ownerUid": "&lt;uid творця&gt;",   // гравець VRoom або "web-&lt;id&gt;" для користувача веб-редактора
+  "listingId": null,            // ставить веб-редактор; VRoom лишає як є
+  "scene": { /* сцена 3D ITKP */ },
+  "revision": 12,               // +1 при кожному збереженні
+  "createdAt": 1766140000000,   // мс від 1970-01-01 UTC
+  "updatedAt": 1766143000000,
+  "updatedBy": "&lt;uid останнього автора&gt;",
+  "app": "vroom"                // "vroom" або "web": хто записав останню версію
+}</code></pre>
+<ul>
+<li>Id проєкту = id документа = <code>scene.sceneId</code>.</li>
+<li><b>Список проєктів гравця:</b> <code>ownerUid == uid</code>, новіші першими за <code>updatedAt</code>. Потрібен складений індекс <code>ownerUid + updatedAt</code>.</li>
+<li><b>Збереження з перевіркою ревізії:</b> запис проходить, лише якщо ревізія досі та, з якою проєкт відкрили (у застосунку це передумова <code>currentDocument.updateTime</code>). Якщо інший застосунок зберіг раніше — нічого не перезаписується, береться свіжа версія.</li>
+<li>Firestore не зберігає вкладені масиви, <code>NaN</code> і нескінченність: числа перевіряються перед записом.</li>
+<li>Локальний файл — кеш для роботи без мережі; джерело істини — Firestore.</li>
+</ul>
+
+<h2 id="scene">Сцена 3D ITKP 1.1.0 + поля VRoom</h2>
+<p><code>scene</code> — коректний документ <b>3d-scene-schema 1.1.0</b>, тож його покаже будь-який переглядач ITKP. Крім того, кожен об’єкт має поля редактора в <code>metadata.properties.vroom</code> — <b>точно як у C#-класах</b>: ті самі імена, площина плану, одиниці. Це джерело істини: обидва застосунки відновлюють проєкт лише з них.</p>
+<table>
+<tr><th>id</th><th>type</th><th><code>metadata.properties.vroom</code></th></tr>
+<tr><td><code>vroom-apartment</code></td><td>GROUP</td><td><code>{ format, closed, ox, oz, h0, infraMode, coachSeen }</code></td></tr>
+<tr><td><code>wall-{i}</code></td><td>WALL_FACE</td><td><code>{ part: "exterior", index, width, height, angle }</code></td></tr>
+<tr><td><code>inner-{i}</code></td><td>WALL_FACE</td><td><code>{ part: "inner", index, x1, z1, x2, z2, height, thickness }</code></td></tr>
+<tr><td><code>{wallId}-op-{k}</code></td><td>DOOR_FRAME / WINDOW_FRAME</td><td><code>{ part: "opening", index, pos, width, sill, height, window, closed, hingeEnd, swingBack }</code></td></tr>
+<tr><td><code>room-{i}</code></td><td>ROOM</td><td><code>{ part: "room", index, x, z, name }</code></td></tr>
+<tr><td><code>piece-{i}</code></td><td>PROP</td><td><code>{ part: "piece", index, title, url, x, y, z, angle }</code> (+ <code>asset</code>)</td></tr>
+<tr><td><code>infra-{id}</code></td><td>MARKER</td><td><code>{ part: "infra", id, net, kind, x, z, h, nx, nz, w }</code></td></tr>
+<tr><td><code>floor</code></td><td>FLOOR</td><td>немає: похідна від стін, тег <code>vroom:derived</code>, читачі її пропускають</td></tr>
+</table>
+<h3>Координати</h3>
+<p>Поля <code>vroom</code> лишаються в <b>площині плану VRoom</b> (ліва система Unity, x і z на підлозі, y вгору, метри). <code>transform</code> і <code>boundary</code> — у просторі <b>ITKP</b> (права система, Y вгору, обличчям до −Z). Перехід: <b>план <code>(x, y, z)</code> → ITKP <code>(x, y, −z)</code></b>. Поворот навколо Y на θ — кватерніон <code>(0, sin(θ/2), 0, cos(θ/2))</code>; меблі повертаються на <code>180 − angle</code> градусів.</p>
+<h3>Читання сцени назад</h3>
+<ol>
+<li>Об’єкт <code>vroom-apartment</code>: ім’я проєкту та поля <code>closed, ox, oz, h0, infraMode, coachSeen</code>.</li>
+<li>Зовнішні стіни — <code>part == "exterior"</code> за <code>index</code>; внутрішні — <code>"inner"</code>.</li>
+<li>Прорізи — <code>part == "opening"</code>, згруповані за <code>parentId</code> (id стіни), за <code>index</code>.</li>
+<li>Кімнати та меблі — <code>"room"</code> / <code>"piece"</code> за <code>index</code>; мережі — <code>"infra"</code> за <code>id</code>.</li>
+<li>Об’єкти без <code>metadata.properties.vroom</code> пропускаються. Відсутнє число бере значення C#: висота стіни 2.7, кут 90, товщина внутрішньої 0.12, двері 0.9 × 2.1, решта 0 або false.</li>
+</ol>
+<p class="muted">У застосунку це <code>Assets/VRoom/Scripts/ApartmentWallBuilder.Scene.cs</code> (перетворення) і <code>VroomCloud.cs</code> (Firestore).</p>
+
+<h2 id="rules">Правила Firestore</h2>
+<div class="box warn"><b>Не замінюйте опубліковані правила цим файлом.</b> У Firebase-проєкті <b>один</b> набір правил на всі застосунки (VRoom, веб-редактор, Assetra, старі блоки). Відкрийте Firebase console → Firestore Database → Rules і <b>влийте</b> функції та блоки <code>match</code> звідси, не прибираючи того, що вже є.</div>
+<div class="btns">
+<a class="btn primary" href="firestore.rules" download="firestore.rules">⬇ Завантажити firestore.rules</a>
+<button class="btn" id="copy-rules" type="button">Копіювати</button>
+<a class="btn" href="firestore.rules">Відкрити сирим текстом</a>
+</div>
+<pre><code id="rules-code">Завантаження правил…</code></pre>
+<noscript><p>Увімкніть JavaScript або відкрийте <a href="firestore.rules">firestore.rules</a>.</p></noscript>
+<p>Перед публікацією перевірте набір у Rules Playground: гравець читає свій проєкт, гравець читає чужий проєкт (заборонено), супер-акаунт читає будь-який.</p>
+<h3>Хто що може</h3>
+<ul>
+<li><b>Гравці VRoom</b> входять через Firebase Auth. Свої проєкти (<code>ownerUid == uid</code>) читають, створюють, змінюють і видаляють.</li>
+<li><b>Користувачі веб-редактора</b> входять з custom-токенами: uid <code>web-&lt;id&gt;</code>, claim <code>wid</code>, для адмінів <code>webAdmin = true</code>. VRoom нічого для цього не робить.</li>
+<li>Проєкт, прив’язаний до <i>listing</i> (<code>listingId</code>), бачать ті, кому дозволяє listing: <code>public</code> — усі, <code>private</code> — власник і перелік <code>viewers</code>. Власник listing може й редагувати проєкт.</li>
+<li><code>ownerUid</code> ніколи не змінюється. <code>vroom_config</code> не пишеться з застосунків.</li>
+</ul>
+
+<h2 id="super">Супер-акаунт</h2>
+<p>Читає і пише всі проєкти. Сторінка в VRoom не потрібна — лише налаштування в консолі:</p>
+<ol>
+<li>Firebase console → Authentication → Users → Add user: email і пароль; скопіюйте <b>User UID</b>.</li>
+<li>Firestore Database → Data: колекція <code>vroom_config</code>, документ <code>access</code>: <code>{ "superUids": ["&lt;User UID&gt;"] }</code>.</li>
+<li>Додати чи прибрати супер-акаунт пізніше — редагуючи цей масив у консолі (з застосунку правила це забороняють).</li>
+</ol>
+
+<h2 id="checklist">Чекліст</h2>
+<p>Пункти «VRoom» вже виконано в коді. Пункти «Firebase console» і «Тест» виконуються вручну: відмітки зберігаються в цьому браузері.</p>
+<div class="progress" aria-hidden="true"><i id="bar"></i></div>
+<p class="muted" id="count"></p>
+<h3>VRoom (код застосунку)</h3>
+<ul class="check" id="check-code"></ul>
+<h3>Firebase console (вручну)</h3>
+<ul class="check" id="check-console"></ul>
+<h3>Тест</h3>
+<ul class="check" id="check-test"></ul>
+<p class="muted">Той самий чекліст — у <a href="vroom-firebase.json">vroom-firebase.json</a>, поле <code>checklist</code>.</p>
+
+<h2 id="process">Як змінити правила</h2>
+<p>Правила — публічні, тому їх єдине джерело — файл <code>docs/firestore.rules</code> у репозиторії <a href="https://github.com/IT-Kamianets/VRoom">IT-Kamianets/VRoom</a>. Нічого не правиться «лише в консолі».</p>
+<ol>
+<li>Зробіть зміну у <code>docs/firestore.rules</code>. Якщо змінюється формат даних — оновіть цю сторінку та <code>docs/vroom-firebase.json</code> в тому ж pull request.</li>
+<li>Відкрийте pull request у VRoom і опишіть, що змінюється і навіщо (який блок, хто отримує або втрачає доступ).</li>
+<li>Після злиття сайт публікує файл за адресою <a href="firestore.rules">/firestore.rules</a>, а той, хто веде Firebase, <b>вливає</b> його в опублікований набір (див. вище) і перевіряє в Rules Playground.</li>
+<li>Інші програми й команди, яким потрібні правила (наприклад веб-редактор), беруть їх звідси, а не з пересилання файлів.</li>
+</ol>
+
+<h2 id="machines">Для програм</h2>
+<p>Щоб інша програма могла взяти й проаналізувати конфігурацію:</p>
+<table>
+<tr><th>Адреса</th><th>Що там</th></tr>
+<tr><td><a href="firestore.rules"><code>/firestore.rules</code></a></td><td>правила Firestore, звичайний текст (<code>text/plain</code>)</td></tr>
+<tr><td><a href="vroom-firebase.json"><code>/vroom-firebase.json</code></a></td><td>JSON: колекції, поля проєкту, формат сцени, запити, акаунти, чекліст, і де лежать правила</td></tr>
+<tr><td><a href="documentation.html"><code>/documentation.html</code></a></td><td>ця сторінка для людей</td></tr>
+</table>
+<pre><code>curl -s https://vroom.itkamianets.com/firestore.rules
+curl -s https://vroom.itkamianets.com/vroom-firebase.json</code></pre>
+<p class="muted">Зверніть увагу: це опис і правила, а не секрети. Ключі, токени й google-oauth-client.json сюди не потрапляють.</p>
+</main>
+</div>
+
+<script>
+(function(){
+  var code=document.getElementById('rules-code');
+  var text='';
+  fetch('firestore.rules').then(function(r){if(!r.ok)throw new Error(r.status);return r.text()}).then(function(t){text=t;code.textContent=t}).catch(function(){code.textContent='Не вдалося завантажити. Відкрийте firestore.rules напряму.'});
+  document.getElementById('copy-rules').addEventListener('click',function(){
+    var b=this;if(!text)return;
+    (navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(function(){b.textContent='Скопійовано ✓'},function(){b.textContent='Не вдалося: виділіть текст вручну'});
+    setTimeout(function(){b.textContent='Копіювати'},2200);
+  });
+
+  var KEY='vroom.docs.checklist.v1';
+  var saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
+  var lists={'VRoom app':'check-code','Firebase console':'check-console','Test':'check-test'};
+  var boxes=[];
+  function update(){
+    var done=boxes.filter(function(b){return b.checked}).length;
+    document.getElementById('bar').style.width=(done/boxes.length*100)+'%';
+    document.getElementById('count').textContent='Виконано '+done+' з '+boxes.length;
+  }
+  fetch('vroom-firebase.json').then(function(r){return r.json()}).then(function(m){
+    m.checklist.forEach(function(item){
+      var li=document.createElement('li'),cb=document.createElement('input'),sp=document.createElement('span'),tag=document.createElement('span');
+      cb.type='checkbox';cb.id='c-'+item.id;cb.setAttribute('aria-label',item.text);
+      var isDone=item.status==='done';
+      cb.checked=isDone||!!saved[item.id];
+      if(isDone){cb.disabled=true;li.className='done'}
+      cb.addEventListener('change',function(){saved[item.id]=cb.checked;try{localStorage.setItem(KEY,JSON.stringify(saved))}catch(e){}update()});
+      sp.textContent=item.text;
+      tag.className='tag';tag.textContent=isDone?'готово в коді':'вручну';
+      li.appendChild(cb);li.appendChild(sp);li.appendChild(tag);
+      document.getElementById(lists[item.group]).appendChild(li);
+      boxes.push(cb);
+    });
+    update();
+  }).catch(function(){document.getElementById('count').textContent='Не вдалося завантажити чекліст: див. vroom-firebase.json.'});
+})();
+</script>
+</body>
+</html>

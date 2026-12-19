@@ -234,7 +234,7 @@ namespace VRoom
             {
                 var denied = exception.Message.IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0;
                 _status.text = denied
-                    ? "Немає доступу до бази даних. Потрібно опублікувати правила Firestore (firestore.rules)."
+                    ? "Немає доступу до бази даних. Потрібно опублікувати правила Firestore (docs/firestore.rules, сторінка vroom.itkamianets.com/documentation.html)."
                     : "Не вдалося створити: " + exception.Message;
             }
             finally

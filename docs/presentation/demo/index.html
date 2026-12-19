@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VRoom — демонстрація проєкту (3 хвилини)</title>
+<link rel="icon" type="image/png" href="../../favicon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap">
+<style>
+  :root{--bg:#0b0b18;--card:#151422;--line:rgba(166,140,255,.28);--text:#f3f1ff;--muted:#c9bff0;--dim:#8b80b8;--acc:#9269ef;--accl:#b092ff}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:Manrope,Arial,sans-serif;color:var(--text)}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center}
+  .slide{position:absolute;inset:0;padding:120px 110px 80px;display:none;flex-direction:column;gap:30px;overflow:hidden;
+    background:radial-gradient(ellipse 900px 520px at 85% -5%,rgba(120,70,255,.34),transparent 70%),
+               radial-gradient(ellipse 1000px 420px at 0% 108%,rgba(70,60,230,.34),transparent 70%),
+               linear-gradient(135deg,#0a0620 0%,#170a45 48%,#09051f 100%)}
+  .slide.on{display:flex}
+  .slide::before{content:"VROOM";position:absolute;left:110px;top:42px;font-size:22px;font-weight:800;letter-spacing:4px;color:#e9e3ff}
+  .slide::after{content:"";position:absolute;left:110px;right:110px;top:86px;height:1px;background:linear-gradient(90deg,rgba(169,139,255,.55),rgba(169,139,255,.05))}
+  .eyebrow{font-size:24px;font-weight:600;letter-spacing:3px;text-transform:uppercase;color:var(--accl)}
+  h2{font-size:64px;font-weight:800;line-height:1.1;letter-spacing:-2px}
+  h2 em{font-style:normal;color:var(--accl)}
+  p.lead{font-size:30px;line-height:1.45;color:var(--muted)}
+  .body{display:flex;gap:56px;flex:1;min-height:0;align-items:center}
+  .txt{flex:0 0 640px;display:flex;flex-direction:column;gap:22px}
+  .txt ul{list-style:none;display:flex;flex-direction:column;gap:16px}
+  .txt li{font-size:29px;line-height:1.4;color:var(--muted);padding-left:34px;position:relative}
+  .txt li::before{content:"";position:absolute;left:0;top:.5em;width:14px;height:14px;border-radius:4px;background:var(--acc)}
+  .txt li b{color:var(--text);font-weight:600}
+  .shot{border-radius:18px;border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 6px rgba(146,105,239,.08);overflow:hidden;background:#000;display:flex}
+  .shot img{display:block;width:100%;height:100%;object-fit:cover}
+  .shots{flex:1;display:flex;gap:28px;min-width:0;align-items:center;justify-content:center}
+  .cap{font-size:21px;color:var(--dim);margin-top:12px;text-align:center}
+  .fig{display:flex;flex-direction:column;align-items:center}
+  .arrow{font-size:64px;color:var(--accl);font-weight:800}
+  .pn{position:absolute;right:48px;bottom:28px;font-size:22px;color:var(--dim)}
+  .chips{display:flex;gap:14px;flex-wrap:wrap}
+  .chip{font-size:24px;font-weight:600;padding:10px 22px;border-radius:40px;background:rgba(124,86,255,.12);border:1px solid var(--line);display:flex;align-items:center;gap:12px}
+  .chip i{width:16px;height:16px;border-radius:50%;display:block}
+  .time{position:absolute;left:110px;bottom:30px;font-size:20px;color:var(--dim)}
+  /* title */
+  #s1{align-items:center;justify-content:center;text-align:center;gap:34px;background:radial-gradient(at 50% 40%,#3c266b 0%,#0b0b18 68%)}
+  #s1 .logo{font-size:170px;font-weight:800;letter-spacing:-6px;line-height:1;background:linear-gradient(110deg,#bd96ff,#789fff);-webkit-background-clip:text;background-clip:text;color:transparent}
+  #s1 h1{font-size:50px;font-weight:600;line-height:1.25;max-width:1400px}
+  #s1 .tag{font-size:23px;font-weight:600;letter-spacing:2px;text-transform:uppercase;color:#c5b0ff;background:rgba(161,131,255,.1);border:1px solid rgba(161,131,255,.33);padding:10px 28px;border-radius:40px}
+  #s1 .stack{font-size:27px;color:var(--muted)}
+  #s1::before,#s1::after,#s9::before,#s9::after{display:none}
+  #s9{align-items:center;justify-content:center;text-align:center;gap:30px;background:radial-gradient(at 50% 40%,#2c1d52 0%,#0b0b18 70%)}
+  #s9 .row{display:flex;gap:22px;margin-top:10px}
+  #s9 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:26px 34px;font-size:28px;font-weight:600;color:var(--text)}
+  #s9 .card small{display:block;font-size:21px;color:var(--muted);font-weight:400;margin-top:6px}
+  /* nav & notes */
+  #bar{position:fixed;left:0;bottom:0;height:4px;background:var(--acc);transition:width .25s;z-index:5}
+  #notes{position:fixed;left:0;right:0;bottom:0;max-height:34vh;overflow:auto;background:rgba(10,10,20,.96);color:#e8e5fa;font:20px/1.5 Manrope,sans-serif;padding:20px 32px;border-top:2px solid var(--acc);display:none;z-index:10;white-space:pre-wrap}
+  #notes.on{display:block}
+  #notes small{color:var(--accl);display:block;font-weight:600;margin-bottom:6px}
+  #fs{position:fixed;top:12px;right:14px;z-index:20;font:600 14px Manrope,sans-serif;color:#e8e5fa;background:rgba(20,16,50,.75);border:1px solid rgba(160,140,255,.5);border-radius:10px;padding:8px 14px;cursor:pointer;opacity:.55;transition:opacity .2s}
+  #fs:hover{opacity:1}
+  :fullscreen #fs{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<!-- 1 · title (~10 s) -->
+<section class="slide" id="s1" data-notes="≈ 10 с. Добрий день! Це VRoom — застосунок, який перетворює креслення квартири на тривимірну модель, у якій можна ходити, а потім розставляти меблі та переглядати її у VR. Далі — три хвилини і тільки реальні скріншоти з проєкту.">
+  <div class="tag">Демонстрація проєкту · 3 хвилини</div>
+  <div class="logo">VRoom</div>
+  <h1>Від плану квартири — до 3D, прогулянки всередині та VR</h1>
+  <div class="stack">Unity 6 · Firebase · GitHub Actions · Windows і Meta Quest</div>
+  <div class="pn"></div>
+</section>
+
+<!-- 2 · idea (~20 s) -->
+<section class="slide" id="s2" data-notes="≈ 20 с. Ідея проста: береш звичайний план квартири — ось такий, з розмірами — і за кілька кроків отримуєш 3D-модель із зовнішніми та внутрішніми стінами, підлогою і площею в квадратних метрах. Усе будується з реальних розмірів з креслення.">
+  <div class="eyebrow">Ідея</div>
+  <h2>З креслення квартири — <em>у 3D за кілька кроків</em></h2>
+  <div class="body">
+    <div class="shots" style="gap:36px">
+      <div class="fig"><div class="shot" style="width:580px;height:501px"><img src="img/plan.jpg" alt="План квартири"></div><div class="cap">План квартири 3А з розмірами</div></div>
+      <div class="arrow">→</div>
+      <div class="fig"><div class="shot" style="width:880px;height:521px"><img src="img/walls3d-new.jpg" alt="3D модель"></div><div class="cap">Та сама квартира в VRoom: 12 зовнішніх і 16 внутрішніх стін, 106,2 м²</div></div>
+    </div>
+  </div>
+  <div class="pn"></div>
+</section>
+
+<!-- 3 · login (~20 s) -->
+<section class="slide" id="s3" data-notes="≈ 20 с. Спочатку користувач входить через Google або електронну пошту — це Firebase. Раніше це був iPad на столі в 3D-кімнаті, тепер — повноекранний стартовий екран у фірмових кольорах: створити проєкт або відкрити наявний. Проєкти зберігаються в хмарі, тож їх видно з будь-якого пристрою.">
+  <div class="eyebrow">Вхід і проєкти</div>
+  <h2>Вхід через <em>Google</em>, проєкти — в хмарі</h2>
+  <div class="body">
+    <div class="txt" style="flex-basis:440px">
+      <ul>
+        <li><b>Google або email</b> — акаунт Firebase</li>
+        <li><b>Стартовий екран:</b> створити чи відкрити проєкт</li>
+        <li><b>Акаунт:</b> вийти або видалити за кнопкою з першою літерою імені</li>
+      </ul>
+    </div>
+    <div class="shots">
+      <div class="fig"><div class="shot" style="width:780px;height:439px"><img src="img/start.jpg" alt="Стартовий екран"></div><div class="cap">Стартовий екран зараз</div></div>
+      <div class="fig"><div class="shot" style="width:380px;height:245px"><img src="img/room.jpg" alt="Перша версія входу"></div><div class="cap">Перша версія: iPad у 3D-кімнаті</div></div>
+    </div>
+  </div>
+  <div class="pn"></div>
+</section>
+
+<!-- 4 · three numbers (~20 s) -->
+<section class="slide" id="s4" data-notes="≈ 20 с. Так виглядав перший прототип: зовнішні стіни будуються з трьох чисел — ширина стіни, висота і правий кут. Додаємо стіну за стіною, і коли контур замикається, програма рахує підлогу й площу. Усе одразу зберігається в проєкті.">
+  <div class="eyebrow">Перший прототип</div>
+  <h2>Стіни з <em>трьох чисел</em></h2>
+  <div class="body">
+    <div class="txt">
+      <ul>
+        <li><b>Ширина</b> стіни, м</li>
+        <li><b>Висота</b> стіни, м</li>
+        <li><b>Правий кут</b>, °</li>
+      </ul>
+      <p class="lead">Стіна за стіною, поки контур не замкнеться. Далі — підлога, площа й збереження.</p>
+    </div>
+    <div class="shots"><div class="fig"><div class="shot" style="width:1000px;height:563px"><img src="img/first.jpg" alt="Перше вікно побудови стін"></div><div class="cap">Перше вікно побудови зовнішніх стін</div></div></div>
+  </div>
+  <div class="pn"></div>
+</section>
+
+<!-- 5 · 2D plan (~20 s) -->
+<section class="slide" id="s5" data-notes="≈ 20 с. Потім з'явився вигляд зверху: кути можна тягнути мишею, розміри видно на кожній стіні. Внутрішні стіни завантажуються за планом одним клацанням — це 16 перегородок із виміряними товщинами і дверними прорізами. Є скасування й повтор будь-якої дії.">
+  <div class="eyebrow">2D-план</div>
+  <h2>Редагуй <em>на плані</em></h2>
+  <div class="body">
+    <div class="txt" style="flex-basis:520px">
+      <ul>
+        <li>Кути й стіни <b>тягнуться мишею</b></li>
+        <li>Розміри на кожній стіні</li>
+        <li><b>Внутрішні стіни</b> за планом одним клацанням</li>
+        <li>Скасувати / повторити</li>
+      </ul>
+    </div>
+    <div class="shots"><div class="fig"><div class="shot" style="width:1124px;height:620px"><img src="img/plan2d.jpg" alt="2D план"></div><div class="cap">Редактор: вигляд зверху</div></div></div>
+  </div>
+  <div class="pn"></div>
+</section>
+
+<!-- 6 · walking (~20 s) -->
+<section class="slide" id="s6" data-notes="≈ 20 с. А тепер у квартиру можна зайти. Режим «Ходьба всередині»: клавішами WASD ходиш кімнатами, є стеля, стіни не пропускають, а в дверні прорізи заходиш вільно. Балкони засклені. Також є режим «Огляд» — літаєш навколо моделі.">
+  <div class="eyebrow">Всередині квартири</div>
+  <h2>Ходьба <em>всередині</em></h2>
+  <div class="body">
+    <div class="shots">
+      <div class="fig"><div class="shot" style="width:820px;height:486px"><img src="img/walls3d.jpg" alt="Огляд"></div><div class="cap">Огляд зовні</div></div>
+      <div class="fig"><div class="shot" style="width:820px;height:466px"><img src="img/walk.jpg" alt="Ходьба"></div><div class="cap">Ходьба всередині: WASD, стеля, стіни, двері</div></div>
+    </div>
+  </div>
+  <div class="pn"></div>
+</section>
+
+<!-- 7 · infrastructure (~25 s) -->
+<section class="slide" id="s7" data-notes="≈ 25 с. Окрема сторінка перегляду — технічна інфраструктура. Стіни стають прозорими, і видно п'ять мереж: електрику, сантехніку, опалення з вентиляцією, газ і слабкострумові мережі. Кожну можна вмикати окремо — у своєму кольорі. Поки що це схема за планом квартири, далі її можна буде прокладати вручну.">
+  <div class="eyebrow">Технічна інфраструктура</div>
+  <h2>П'ять мереж <em>крізь прозорі стіни</em></h2>
+  <div class="body">
+    <div class="txt" style="flex-basis:430px">
+      <div class="chips" style="flex-direction:column;align-items:flex-start">
+        <div class="chip"><i style="background:#ffe45e"></i>Електрика</div>
+        <div class="chip"><i style="background:#3ea6ff"></i>Сантехніка</div>
+        <div class="chip"><i style="background:#6ee7a8"></i>Опалення і вентиляція</div>
+        <div class="chip"><i style="background:#ff8a3d"></i>Газ</div>
+        <div class="chip"><i style="background:#b58cff"></i>Слабкострумові мережі</div>
+      </div>
+      <p class="lead" style="font-size:25px">Кожна мережа вмикається окремо.</p>
+    </div>
+    <div class="shots"><div class="fig"><div class="shot" style="width:1210px;height:683px"><img src="img/infra.jpg" alt="Інфраструктура"></div><div class="cap">Перегляд → Інфраструктура: щити, стояки, лінії та точки підключення</div></div></div>
+  </div>
+  <div class="pn"></div>
+</section>
+
+<!-- 8 · releases (~20 s) -->
+<section class="slide" id="s8" data-notes="≈ 20 с. Кожна зміна в коді автоматично збирається на GitHub у встановлювач для Windows і публікується як нова версія. А встановлена програма сама перевіряє нові збірки: показує повідомлення, сама завантажує оновлення і перезапускається. Тож користувач завжди працює з найновішою версією.">
+  <div class="eyebrow">Збірка та оновлення</div>
+  <h2>Кожна зміна — <em>нова версія сама</em></h2>
+  <div class="body">
+    <div class="shots">
+      <div class="fig"><div class="shot" style="width:900px;height:412px"><img src="img/actions.jpg" alt="GitHub Actions"></div><div class="cap">GitHub Actions: збірка й інсталятор після кожного пушу</div></div>
+      <div class="fig"><div class="shot" style="width:700px;height:394px"><img src="img/update.jpg" alt="Оновлення"></div><div class="cap">Програма сама пропонує й ставить оновлення</div></div>
+    </div>
+  </div>
+  <div class="pn"></div>
+</section>
+
+<!-- 9 · next (~15 s) -->
+<section class="slide" id="s9" data-notes="≈ 15 с. Далі — каталог меблів і їх розстановка, матеріали, мережі, які можна прокладати вручну, і перегляд у VR на Meta Quest 3. Завантажити VRoom для Windows можна на сайті. Дякую!">
+  <div class="eyebrow" style="font-size:26px">Що далі</div>
+  <h2 style="font-size:78px">VRoom: від плану до <em>життя у 3D</em></h2>
+  <div class="row">
+    <div class="card">Меблі<small>каталог і розстановка</small></div>
+    <div class="card">Матеріали<small>стіни, підлога</small></div>
+    <div class="card">Мережі<small>прокладання вручну</small></div>
+    <div class="card">VR<small>Meta Quest 3</small></div>
+  </div>
+  <p class="lead" style="margin-top:20px;font-size:32px">Завантажити для Windows — на сайті проєкту</p>
+  <div class="pn"></div>
+</section>
+
+</div>
+<div id="bar"></div>
+<div id="notes"></div>
+<button id="fs" type="button">⛶ На весь екран</button>
+<script>
+(function(){
+  var slides=[].slice.call(document.querySelectorAll('.slide')),stage=document.getElementById('stage'),
+      bar=document.getElementById('bar'),notes=document.getElementById('notes'),i=0;
+  slides.forEach(function(s,k){var p=s.querySelector('.pn');if(p)p.textContent=(k+1)+' / '+slides.length;});
+  function fit(){var k=Math.min(innerWidth/1920,innerHeight/1080);stage.style.transform='translate(-50%,-50%) scale('+k+')';}
+  function show(n){
+    i=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach(function(s,k){s.classList.toggle('on',k===i)});
+    bar.style.width=((i+1)/slides.length*100)+'%';
+    notes.innerHTML='<small>Слайд '+(i+1)+' / '+slides.length+'</small>'+slides[i].dataset.notes.replace(/</g,'&lt;');
+    try{history.replaceState(null,'','#'+(i+1))}catch(e){}
+  }
+  addEventListener('resize',fit);
+  addEventListener('keydown',function(e){
+    if(['ArrowRight','PageDown',' ','Enter'].indexOf(e.key)>-1){e.preventDefault();show(i+1)}
+    else if(['ArrowLeft','PageUp','Backspace'].indexOf(e.key)>-1){e.preventDefault();show(i-1)}
+    else if(e.key==='Home')show(0); else if(e.key==='End')show(slides.length-1);
+    else if(e.key==='s'||e.key==='S'||e.key==='і'||e.key==='І')notes.classList.toggle('on');
+    else if(e.key==='f'||e.key==='F'||e.key==='а'||e.key==='А'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}
+  });
+  document.getElementById('fs').addEventListener('click',function(e){
+    e.stopPropagation();this.blur();
+    var d=document.documentElement;
+    if(!document.fullscreenElement&&d.requestFullscreen)d.requestFullscreen().catch(function(){});
+  });
+  addEventListener('click',function(e){show(e.clientX>innerWidth/2?i+1:i-1)});
+  fit();show((parseInt(location.hash.slice(1))||1)-1);
+})();
+</script>
+</body>
+</html>

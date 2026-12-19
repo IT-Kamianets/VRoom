@@ -569,7 +569,7 @@ namespace VRoom
             // no Save button: every change is saved at once
             _undoButton = IconButton(right, "back", 60f, PanelHi, TextC, () => _b.UiUndo());
             _redoButton = IconButton(right, "forward", 60f, PanelHi, TextC, () => _b.UiRedo());
-            SideButton(right, "Переглянути у VR", 300f, Accent, Color.white, () => ShowToast("Перегляд у VR буде наступним етапом."));
+            SideButton(right, "Переглянути у VR", 300f, Accent, Color.white, () => ShowToast(_b.StartVrLive()));   // the headset opens this project and follows its changes live
             var avatar = MakeRect("Avatar", right, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
             avatar.sizeDelta = new Vector2(60f, 60f);
             Fill(avatar, AvatarBg, true, true);

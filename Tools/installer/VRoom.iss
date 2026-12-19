@@ -30,6 +30,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=VRoom.ico
 LicenseFile=..\..\LICENSE
 ; An update runs this file again: the same AppId replaces the old install in place.
 CloseApplications=yes

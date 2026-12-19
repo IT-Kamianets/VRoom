@@ -291,6 +291,29 @@ namespace VRoom
                 return error;
             };
             UpdateWatcher.Begin(font, () => builder.SaveNow());   // keeps checking for a newer build while the editor is open
+            FollowAccountProjects(builder);
+        }
+
+        // A project made in the OpenUnity chat is the same project: while the editor is open its name is read from the account
+        // every few seconds and an empty apartment with that name is added here (the open project does not change).
+        private async void FollowAccountProjects(ApartmentWallBuilder builder)
+        {
+            var store = _store;
+            while (store != null && this != null && builder != null)
+            {
+                try
+                {
+                    await store.LoadAsync();
+                    if (builder == null) break;
+                    foreach (var item in store.Items.ToArray()) builder.AddProjectIfMissing(item.name);
+                }
+                catch (Exception)
+                {
+                    // offline or no account: the apartments stay as they are
+                }
+
+                await System.Threading.Tasks.Task.Delay(8000);
+            }
         }
 
         // ---------------------------------------------------------------- updates

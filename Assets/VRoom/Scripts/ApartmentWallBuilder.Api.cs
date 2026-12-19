@@ -101,6 +101,17 @@ namespace VRoom
         {
             if (!await OpenFromAccount(name) && this != null) CreateProjectNamed(name);
         }
+        /// <summary>Adds an empty apartment with this name when there is none (spelling forgiven), without opening it: a project made in the chat appears here.</summary>
+        public bool AddProjectIfMissing(string name)
+        {
+            name = (name ?? "").Trim();
+            if (name.Length == 0 || FindProjectIndex(name) >= 0) return false;
+            _projects.Add(new Project { name = name });
+            Save();
+            Version++;
+            return true;
+        }
+
         /// <summary>True while the open project is an unnamed draft that is not saved yet.</summary>
         public bool IsDraft => Ready && _projects[_cur].draft;
 

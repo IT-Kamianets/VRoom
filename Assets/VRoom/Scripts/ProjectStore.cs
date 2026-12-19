@@ -74,13 +74,22 @@ namespace VRoom
             return project;
         }
 
-        /// <summary>Only the old list gets the new name here: the account's project takes it from the editor's next save.</summary>
+        /// <summary>Renames the account's project with this name; a project made in the editor (not in the account yet) is added under its new name, so the chat sees it.</summary>
         public async Task RenameByNameAsync(string oldName, string newName)
         {
+            newName = (newName ?? "").Trim();
+            if (newName.Length == 0) return;
+            if (newName.Length > MaxNameLength) newName = newName.Substring(0, MaxNameLength);
             var project = Items.Find(p => p.name == oldName);
-            if (project == null) return;
-            project.name = (newName ?? "").Trim();
-            await SaveLegacyAsync();
+            if (project == null)
+            {
+                if (Items.Exists(p => p.name == newName)) return;
+                await CreateAsync(newName);
+                return;
+            }
+
+            project.name = newName;
+            await SaveLegacyAsync();   // the account's project takes the name from the editor's next save
         }
 
         public async Task DeleteByNameAsync(string name)

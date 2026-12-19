@@ -114,8 +114,87 @@ namespace VRoom
 
         const string SttUrl = "http://127.0.0.1:53014";
         const int VoiceRate = 16000, VoiceMaxSeconds = 30;
-        bool _voiceRecording, _voiceWorking;
+        bool _voiceRecording, _voiceWorking, _voicePreviewBusy;
         string _voiceRecordPrefix = "";
+        float _voiceStart, _voiceLastPreview, _voicePeak, _voiceLevel;
+        int _voiceSession;
+        float[] _voiceBuffer;
+        UnityWebRequest _voicePreviewRequest;
+        Image _voiceDot;
+        TMP_Text _voiceTime;
+        RectTransform _voiceMeter;
+
+        // the field is read-only while the microphone writes into it
+        void ChatLockField(bool locked)
+        {
+            if (_chatField != null) _chatField.readOnly = locked;
+        }
+
+        // Every frame while recording: the timer, the level bar, the automatic stop, and a rolling preview of the words so far.
+        void VoiceTick()
+        {
+            if (!_voiceRecording) return;
+            float elapsed = Time.unscaledTime - _voiceStart;
+            int position = Microphone.GetPosition(null);
+            if (_voiceClip != null && position >= 1024)
+            {
+                if (_voiceBuffer == null) _voiceBuffer = new float[1024];
+                _voiceClip.GetData(_voiceBuffer, position - 1024);
+                float sum = 0f, peak = 0f;
+                for (int i = 0; i < _voiceBuffer.Length; i++)
+                {
+                    float v = Mathf.Abs(_voiceBuffer[i]);
+                    sum += v * v;
+                    if (v > peak) peak = v;
+                }
+
+                _voicePeak = Mathf.Max(_voicePeak, peak);
+                _voiceLevel = Mathf.Lerp(_voiceLevel, Mathf.Clamp01(Mathf.Sqrt(sum / _voiceBuffer.Length) * 9f), 0.35f);
+            }
+
+            if (_voiceMeter != null) _voiceMeter.anchorMax = new Vector2(Mathf.Max(0.02f, _voiceLevel), 1f);
+            if (_voiceTime != null) _voiceTime.text = "Запис " + (int)elapsed / 60 + ":" + ((int)elapsed % 60).ToString("00");
+            if (_voiceDot != null) { var c = Bad; c.a = 0.35f + 0.65f * Mathf.PingPong(Time.unscaledTime * 1.6f, 1f); _voiceDot.color = c; }
+
+            if (elapsed >= VoiceMaxSeconds - 0.6f) { StartCoroutine(VoiceFinish()); return; }
+            if (!_voicePreviewBusy && _voicePeak > VoiceQuiet && elapsed > 2f && Time.unscaledTime - _voiceLastPreview > 2f)
+                StartCoroutine(VoicePreview(_voiceSession));
+        }
+
+        // Below this the microphone heard only silence: nothing is sent, so the recogniser cannot invent words.
+        const float VoiceQuiet = 0.05f;
+
+        // The words so far, shown in the field while the recording goes on.
+        IEnumerator VoicePreview(int session)
+        {
+            _voicePreviewBusy = true;
+            var clip = _voiceClip;
+            int position = Microphone.GetPosition(null);
+            if (clip == null || position < clip.frequency) { _voicePreviewBusy = false; yield break; }
+            var data = new float[position * clip.channels];
+            clip.GetData(data, 0);
+            byte[] wav = VoiceWav(data, clip.channels, clip.frequency);
+            using (var request = SttRequest("POST", "/transcribe?lang=uk", wav))
+            {
+                request.timeout = 60;
+                _voicePreviewRequest = request;
+                yield return request.SendWebRequest();
+                _voicePreviewRequest = null;
+                if (_voiceRecording && session == _voiceSession && request.result == UnityWebRequest.Result.Success)
+                {
+                    string text = null;
+                    try { text = ((string)JObject.Parse(request.downloadHandler.text)["text"] ?? "").Trim(); } catch { /* the final answer will say what went wrong */ }
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        _chatDraft = _voiceRecordPrefix + text;
+                        if (_chatField != null) { _chatField.text = _chatDraft; ChatCaretToEnd(_chatField); }
+                    }
+                }
+            }
+
+            _voiceLastPreview = Time.unscaledTime;
+            _voicePreviewBusy = false;
+        }
 
         // The microphone button: press to speak, press again to stop; the words then appear in the field after what was typed.
         void ChatToggleVoice()
@@ -170,7 +249,11 @@ namespace VRoom
             _voiceRecordPrefix = string.IsNullOrWhiteSpace(_chatDraft) ? "" : _chatDraft.TrimEnd() + " ";
             _voiceClip = Microphone.Start(null, false, VoiceMaxSeconds, VoiceRate);
             _voiceRecording = true;
-            VoiceNote("Слухаю… говоріть, а потім натисніть мікрофон ще раз.", false);
+            _voiceSession++;
+            _voiceStart = _voiceLastPreview = Time.unscaledTime;
+            _voicePeak = _voiceLevel = 0f;
+            ChatLockField(true);
+            VoiceNote("", false);   // the recording bar above the field shows that the microphone is on
         }
 
         AudioClip _voiceClip;
@@ -180,6 +263,8 @@ namespace VRoom
             if (!_voiceRecording) yield break;
             _voiceRecording = false;
             _voiceWorking = true;
+            ChatLockField(false);
+            try { _voicePreviewRequest?.Abort(); } catch { /* it had already finished */ }   // the final text must not wait behind a preview
             int length = Mathf.Min(Microphone.GetPosition(null), _voiceClip != null ? _voiceClip.samples : 0);
             Microphone.End(null);
             if (_voiceClip == null || length < _voiceClip.frequency / 5)
@@ -191,6 +276,15 @@ namespace VRoom
 
             var data = new float[length * _voiceClip.channels];
             _voiceClip.GetData(data, 0);
+            float peak = 0f;
+            for (int i = 0; i < data.Length; i++) peak = Mathf.Max(peak, Mathf.Abs(data[i]));
+            if (peak < VoiceQuiet)
+            {
+                _voiceWorking = false;
+                VoiceNote("Не чути голосу. Перевірте мікрофон і говоріть ближче до нього.", true);
+                yield break;
+            }
+
             byte[] wav = VoiceWav(data, _voiceClip.channels, _voiceClip.frequency);
             VoiceNote("Розпізнаю…", false);
             string text = null, failure = null;
@@ -212,8 +306,27 @@ namespace VRoom
             if (failure != null) { VoiceNote(failure, true); yield break; }
             if (string.IsNullOrEmpty(text)) { VoiceNote("Не вдалося розібрати слова. Говоріть чіткіше й ближче до мікрофона.", true); yield break; }
             _chatDraft = _voiceRecordPrefix + text;
-            if (_chatField != null) { _chatField.text = _chatDraft; StartCoroutine(FocusLater(_chatField)); }
+            if (_chatField != null) { _chatField.text = _chatDraft; StartCoroutine(ChatFocusEnd(_chatField)); }
             VoiceNote("", false);
+        }
+
+        // Focuses the field with the cursor after the last letter, so Backspace erases what was just dictated.
+        IEnumerator ChatFocusEnd(TMP_InputField field)
+        {
+            yield return null;
+            yield return null;
+            if (field == null || !field.gameObject.activeInHierarchy) yield break;
+            EventSystem.current?.SetSelectedGameObject(field.gameObject);
+            field.ActivateInputField();
+            ChatCaretToEnd(field);
+        }
+
+        static void ChatCaretToEnd(TMP_InputField field)
+        {
+            int end = field.text.Length;
+            field.caretPosition = end;
+            field.selectionAnchorPosition = end;
+            field.selectionFocusPosition = end;
         }
 
         // 16 kHz mono 16 bit WAV, the format the recogniser wants (other microphone rates are converted).
@@ -303,7 +416,7 @@ namespace VRoom
         {
             string text = (_voicePrefix + _voiceFinal + hypothesis).TrimEnd();
             _chatDraft = text;
-            if (_chatField != null) _chatField.text = text;
+            if (_chatField != null) { _chatField.text = text; ChatCaretToEnd(_chatField); }
         }
 
         void VoiceStop()
@@ -341,7 +454,7 @@ namespace VRoom
 
         void VoiceStopSafe()
         {
-            if (_voiceRecording) { _voiceRecording = false; Microphone.End(null); }
+            if (_voiceRecording) { _voiceRecording = false; Microphone.End(null); ChatLockField(false); _chatDirty = true; }
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             if (_dictation != null) VoiceStop();
 #endif
@@ -410,9 +523,12 @@ namespace VRoom
 
             // the input row
             var row = Row(_leftBody, 64f, 10f);
-            row.GetComponent<HorizontalLayoutGroup>().childForceExpandWidth = false;   // the field takes what is left, the button keeps its small size
+            var rowLayout = row.GetComponent<HorizontalLayoutGroup>();
+            rowLayout.childForceExpandWidth = false;    // the field takes what is left, the buttons keep their small size
+            rowLayout.childForceExpandHeight = false;   // the buttons stay 64 high at the bottom while the field grows upwards
+            rowLayout.childAlignment = TextAnchor.LowerLeft;
             _chatField = Field(row, "Напишіть повідомлення", _chatDraft, 64f, v => _chatDraft = v);
-            _chatField.lineType = TMP_InputField.LineType.SingleLine;
+            ChatMakeFieldGrow(_chatField);
             _chatField.onSubmit.AddListener(_ => ChatSendDraft());
             _chatMic = null;
             if (VoiceAvailable)
@@ -449,7 +565,96 @@ namespace VRoom
             sendElement.minWidth = 64f;
             sendElement.preferredWidth = 64f;
             _chatField.GetComponent<LayoutElement>().flexibleWidth = 1000f;
+            _chatField.readOnly = _voiceRecording;
+            _chatFitText = null;
             _chatDirty = true;
+        }
+
+        // ---- the message field: several lines, taller as the text grows (Enter sends, Shift+Enter starts a new line)
+
+        const float ChatFieldPad = 20f, ChatFieldMin = 64f, ChatFieldMax = 260f;
+        string _chatFitText;
+        float _chatFitWidth;
+
+        void ChatMakeFieldGrow(TMP_InputField field)
+        {
+            field.lineType = TMP_InputField.LineType.MultiLineSubmit;
+            field.richText = false;
+            foreach (var t in new TMP_Text[] { field.textComponent, field.placeholder as TMP_Text })
+            {
+                if (t == null) continue;
+                t.textWrappingMode = TextWrappingModes.Normal;
+                t.overflowMode = TextOverflowModes.Overflow;
+                t.alignment = TextAlignmentOptions.TopLeft;
+            }
+
+            field.textViewport.offsetMin = new Vector2(16f, ChatFieldPad);
+            field.textViewport.offsetMax = new Vector2(-16f, -ChatFieldPad);
+
+            // The field is wired up after it is created, so TextMeshPro never made the layer that paints the selection:
+            // switching it off and on makes it, and the selected words show highlighted.
+            field.enabled = false;
+            field.enabled = true;
+        }
+
+        // keeps the field exactly as tall as its text (not lower than the buttons, not taller than a part of the panel)
+        void ChatFitField()
+        {
+            var field = _chatField;
+            if (field == null || field.textViewport == null) return;
+            float width = field.textViewport.rect.width;
+            if (width < 20f || (field.text == _chatFitText && Mathf.Approximately(width, _chatFitWidth))) return;
+            _chatFitText = field.text;
+            _chatFitWidth = width;
+            float textHeight = field.textComponent.GetPreferredValues(field.text + "i", width, 0f).y;
+            float height = Mathf.Clamp(textHeight + ChatFieldPad * 2f, ChatFieldMin, ChatFieldMax);
+            field.GetComponent<LayoutElement>().preferredHeight = height;
+            var row = field.transform.parent != null ? field.transform.parent.GetComponent<LayoutElement>() : null;
+            if (row != null) row.preferredHeight = height;
+        }
+
+        // the bar above the field while the microphone is on: a blinking dot, the time, the level of the voice
+        void ChatBuildRecordingBar()
+        {
+            var row = Row(_chatControls, 36f, 12f);
+            var layout = row.GetComponent<HorizontalLayoutGroup>();
+            layout.childForceExpandWidth = false;
+            layout.childForceExpandHeight = false;
+            layout.childAlignment = TextAnchor.MiddleLeft;
+
+            var dot = new GameObject("Dot", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            dot.transform.SetParent(row, false);
+            _voiceDot = dot.GetComponent<Image>();
+            _voiceDot.sprite = _round;
+            _voiceDot.type = Image.Type.Sliced;
+            _voiceDot.color = Bad;
+            _voiceDot.raycastTarget = false;
+            var dotElement = dot.GetComponent<LayoutElement>();
+            dotElement.minWidth = dotElement.preferredWidth = 18f;
+            dotElement.minHeight = dotElement.preferredHeight = 18f;
+
+            _voiceTime = Text(row, "Запис 0:00", 19f, Bad, FontStyles.Bold, TextAlignmentOptions.Left);
+            var timeElement = _voiceTime.gameObject.AddComponent<LayoutElement>();
+            timeElement.minWidth = timeElement.preferredWidth = 120f;
+
+            var meter = new GameObject("Level", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            meter.transform.SetParent(row, false);
+            var back = meter.GetComponent<Image>();
+            back.sprite = _round;
+            back.type = Image.Type.Sliced;
+            back.color = PanelHi;
+            back.raycastTarget = false;
+            var meterElement = meter.GetComponent<LayoutElement>();
+            meterElement.flexibleWidth = 1f;
+            meterElement.minHeight = meterElement.preferredHeight = 12f;
+            _voiceMeter = MakeRect("Fill", meter.transform, Vector2.zero, new Vector2(0.02f, 1f), Vector2.zero, Vector2.zero);
+            var fill = _voiceMeter.gameObject.AddComponent<Image>();
+            fill.sprite = _round;
+            fill.type = Image.Type.Sliced;
+            fill.color = Accent;
+            fill.raycastTarget = false;
+
+            Text(_chatControls, "Говоріть, а потім натисніть мікрофон ще раз. Слова з'являються в полі, їх можна буде виправити.", 16f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
         }
 
         void ChatBuildBubble(ChatMsg m)
@@ -499,10 +704,12 @@ namespace VRoom
         {
             if (_chatControls == null) return;
             ChatPaintMic();
-            string signature = (_chatApproval != null ? "a" + _chatApproval.callId : "") + (ChatAsking() ? "q" + _chatMsgs.Count : "") + (_chatBusy ? "b" : "") + "v" + _voiceNote;
+            string signature = (_chatApproval != null ? "a" + _chatApproval.callId : "") + (ChatAsking() ? "q" + _chatMsgs.Count : "") + (_chatBusy ? "b" : "") + (_voiceRecording ? "r" : "") + "v" + _voiceNote;
             if (signature == _chatControlsSignature) return;
             _chatControlsSignature = signature;
             Clear(_chatControls);
+            _voiceDot = null; _voiceTime = null; _voiceMeter = null;
+            if (_voiceRecording) ChatBuildRecordingBar();
             if (_voiceNote.Length > 0) Text(_chatControls, _voiceNote, 17f, _voiceNoteBad ? Bad : Accent, FontStyles.Normal, TextAlignmentOptions.Left);
             if (_chatApproval != null)
             {
@@ -522,7 +729,10 @@ namespace VRoom
         // called from Update while the chat page is open: shows what the stream brought, without rebuilding the page
         void ChatTick()
         {
-            if (_page != Page.Chat || _chatContent == null || !_chatDirty) return;
+            VoiceTick();
+            if (_page != Page.Chat || _chatContent == null) return;
+            ChatFitField();
+            if (!_chatDirty) return;
             _chatDirty = false;
             if (_chatMsgs.Count > 0) ChatRefreshBubble(_chatMsgs[_chatMsgs.Count - 1]);
             ChatBuildControls();

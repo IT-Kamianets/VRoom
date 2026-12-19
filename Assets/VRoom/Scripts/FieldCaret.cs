@@ -48,9 +48,50 @@ namespace VRoom
             var show = Input != null && Input.isFocused && ((int)(Time.unscaledTime * 1.8f) % 2 == 0 || Input.text.Length > 0 && Time.unscaledTime - _typed < 0.5f);
             Bar.gameObject.SetActive(show);
             if (!show) return;
+            if (Input.lineType != TMP_InputField.LineType.SingleLine)
+            {
+                PlaceInWrappedText();
+                return;
+            }
+
             var textWidth = Input.text.Length == 0 ? 0f : Text.GetPreferredValues(Input.text).x;
             var limit = Mathf.Max(0f, Area.rect.width - 4f);
             Bar.anchoredPosition = new Vector2(Mathf.Min(textWidth + 2f, limit), 0f);
+        }
+
+        // A field with several lines: the bar goes after the letter before the cursor, on that letter's line.
+        private void PlaceInWrappedText()
+        {
+            Text.ForceMeshUpdate();
+            var info = Text.textInfo;
+            int count = info.characterCount;
+            float lineHeight = Mathf.Max(12f, Text.fontSize * 1.2f);
+            Bar.sizeDelta = new Vector2(Bar.sizeDelta.x, lineHeight);
+
+            Vector3 local;
+            int at = Mathf.Clamp(Input.caretPosition, 0, count);
+            if (count == 0)
+            {
+                local = new Vector3(Text.rectTransform.rect.xMin, Text.rectTransform.rect.yMax - lineHeight * 0.5f, 0f);
+            }
+            else if (at == 0)
+            {
+                var first = info.characterInfo[0];
+                local = new Vector3(first.origin, (first.ascender + first.descender) * 0.5f, 0f);
+            }
+            else
+            {
+                var before = info.characterInfo[at - 1];
+                if (before.character == '\n' || before.character == 0x0D)
+                    local = new Vector3(Text.rectTransform.rect.xMin, (before.ascender + before.descender) * 0.5f - lineHeight, 0f);
+                else
+                    local = new Vector3(before.xAdvance, (before.ascender + before.descender) * 0.5f, 0f);
+            }
+
+            var inArea = Area.InverseTransformPoint(Text.transform.TransformPoint(local));
+            float x = inArea.x - Area.rect.xMin + 1f;
+            float y = inArea.y - Area.rect.center.y;
+            Bar.anchoredPosition = new Vector2(Mathf.Clamp(x, 0f, Mathf.Max(0f, Area.rect.width - 2f)), y);
         }
     }
 }

@@ -20,7 +20,7 @@ namespace VRoom
         const float TopH = 88f, BottomH = 70f, RailW = 120f, RightW = 0f, ToolbarH = 0f;
 
         // the left panel is wider on the furniture page: the catalog shows three cards in a row
-        float LeftW => _page == Page.EditFurniture ? 600f : 360f;
+        float LeftW => _page == Page.EditFurniture ? 600f : _page == Page.Chat ? 520f : 360f;
 
         // the colours follow the theme (light by default); see ApplyColors
         static Color Bg, Panel, PanelHi, Line, Accent, AccentDim, TextC, Muted, Good, Bad, AvatarBg;
@@ -45,7 +45,7 @@ namespace VRoom
             }
         }
 
-        enum Page { ViewSimple, ViewTech, ViewEmpty, EditFurniture, EditTech, EditWalls }
+        enum Page { ViewSimple, ViewTech, ViewEmpty, EditFurniture, EditTech, EditWalls, Chat }
 
         ApartmentWallBuilder _b;
         TMP_FontAsset _font;
@@ -82,17 +82,17 @@ namespace VRoom
         static readonly Page[][] RailPages =
         {
             new[] { Page.ViewSimple, Page.ViewTech, Page.ViewEmpty },
-            new[] { Page.EditFurniture, Page.EditTech, Page.EditWalls },
+            new[] { Page.EditFurniture, Page.EditTech, Page.EditWalls, Page.Chat },
         };
         static readonly string[][] RailNames =
         {
             new[] { "Простий", "Інфра-структура", "Порожній" },
-            new[] { "Меблі", "Інфра-структура", "Стіни" },
+            new[] { "Меблі", "Інфра-структура", "Стіни", "Чат" },
         };
         static readonly string[][] RailIcons =
         {
             new[] { "cube", "gear", "room" },
-            new[] { "cube", "gear", "room" },
+            new[] { "cube", "gear", "room", "chat" },
         };
         static readonly string[] UtilityNames = { "Електрика", "Сантехніка", "ОВК: опалення, вентиляція", "Газ", "Слабкострумові мережі" };
 
@@ -239,6 +239,7 @@ namespace VRoom
             UpdateWarnDialog();
             UpdateCoach();
             UpdateTips();
+            ChatTick();
 
             if (_b.Ready)
             {
@@ -283,6 +284,7 @@ namespace VRoom
 
         void OnDestroy()
         {
+            VoiceStopSafe();
             if (_b != null) _b.UseShell = false;
         }
 
@@ -1177,7 +1179,7 @@ namespace VRoom
         void RefreshAll()
         {
             RefreshChrome();
-            if (_page == Page.EditWalls) RefreshRoomStatus(); else BuildLeft();
+            if (_page == Page.EditWalls) RefreshRoomStatus(); else if (_page != Page.Chat) BuildLeft();   // the chat page keeps what was typed and the stream that is coming in
             _rightSignature = "";   // rebuilt by Update
             RefreshBottom();
         }
@@ -1234,6 +1236,7 @@ namespace VRoom
                 case Page.ViewEmpty: BuildViewEmpty(); break;
                 case Page.EditFurniture: BuildObjects(); break;
                 case Page.EditTech: BuildEditTech(); break;
+                case Page.Chat: BuildChat(); break;
                 default: BuildRoom(); break;
             }
         }
@@ -1940,6 +1943,35 @@ namespace VRoom
                     float tipY = name == "down" ? 36f : 60f, baseY = name == "down" ? 60f : 36f;
                     segs.Add(new[] { new Vector2(26f, baseY), new Vector2(48f, tipY) });
                     segs.Add(new[] { new Vector2(48f, tipY), new Vector2(70f, baseY) });
+                    break;
+                case "mic":
+                    // a microphone: a capsule, the holder around it and a stand
+                    for (int i = 0; i < 12; i++)
+                    {
+                        float a0 = Mathf.PI * i / 12f, a1 = Mathf.PI * (i + 1) / 12f;
+                        segs.Add(new[] { new Vector2(48f + Mathf.Cos(a0) * 9f, 66f + Mathf.Sin(a0) * 9f), new Vector2(48f + Mathf.Cos(a1) * 9f, 66f + Mathf.Sin(a1) * 9f) });
+                        segs.Add(new[] { new Vector2(48f - Mathf.Cos(a0) * 9f, 48f - Mathf.Sin(a0) * 9f), new Vector2(48f - Mathf.Cos(a1) * 9f, 48f - Mathf.Sin(a1) * 9f) });
+                        segs.Add(new[] { new Vector2(48f - Mathf.Cos(a0) * 20f, 50f - Mathf.Sin(a0) * 20f), new Vector2(48f - Mathf.Cos(a1) * 20f, 50f - Mathf.Sin(a1) * 20f) });
+                    }
+
+                    segs.Add(new[] { new Vector2(39f, 48f), new Vector2(39f, 66f) });
+                    segs.Add(new[] { new Vector2(57f, 48f), new Vector2(57f, 66f) });
+                    segs.Add(new[] { new Vector2(28f, 50f), new Vector2(28f, 54f) });
+                    segs.Add(new[] { new Vector2(68f, 50f), new Vector2(68f, 54f) });
+                    segs.Add(new[] { new Vector2(48f, 30f), new Vector2(48f, 18f) });
+                    segs.Add(new[] { new Vector2(36f, 18f), new Vector2(60f, 18f) });
+                    break;
+                case "chat":
+                    // a speech bubble with a tail and two lines of text
+                    segs.Add(new[] { new Vector2(16f, 34f), new Vector2(28f, 34f) });
+                    segs.Add(new[] { new Vector2(28f, 34f), new Vector2(24f, 16f) });
+                    segs.Add(new[] { new Vector2(24f, 16f), new Vector2(46f, 34f) });
+                    segs.Add(new[] { new Vector2(46f, 34f), new Vector2(80f, 34f) });
+                    segs.Add(new[] { new Vector2(80f, 34f), new Vector2(80f, 80f) });
+                    segs.Add(new[] { new Vector2(80f, 80f), new Vector2(16f, 80f) });
+                    segs.Add(new[] { new Vector2(16f, 80f), new Vector2(16f, 34f) });
+                    segs.Add(new[] { new Vector2(28f, 64f), new Vector2(68f, 64f) });
+                    segs.Add(new[] { new Vector2(28f, 50f), new Vector2(56f, 50f) });
                     break;
                 case "book":
                     // an open book: two pages meeting at the spine, with a few lines of text

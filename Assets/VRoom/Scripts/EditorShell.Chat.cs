@@ -729,6 +729,7 @@ namespace VRoom
         // called from Update while the chat page is open: shows what the stream brought, without rebuilding the page
         void ChatTick()
         {
+            AgentEnsureOnce();
             VoiceTick();
             if (_page != Page.Chat || _chatContent == null) return;
             ChatFitField();
@@ -791,6 +792,8 @@ namespace VRoom
             if (!string.IsNullOrEmpty(_chatToken)) return _chatToken;   // Unity may hand a field an empty string instead of null
             string env = Environment.GetEnvironmentVariable("OPEN_UNITY_TOKEN");
             if (!string.IsNullOrWhiteSpace(env)) return _chatToken = env.Trim();
+            string saved = (string)AgentConfig()?["env"]?["OPEN_UNITY_TOKEN"];   // the token the agent was started with
+            if (!string.IsNullOrWhiteSpace(saved)) return _chatToken = saved.Trim();
             try
             {
                 string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".open-unity", "token");

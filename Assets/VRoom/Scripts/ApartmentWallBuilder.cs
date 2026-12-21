@@ -21,7 +21,7 @@ namespace VRoom
 
         [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
-        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public bool coachSeen; public string cloudStamp; public string id; public long revision, createdMs; }   // id, revision: the project in the account (vroom_projects/{id}) and the revision this computer last saw; cloudStamp: when it was last sent or taken (ApartmentWallBuilder.Cloud.cs)
+        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public string infraSig = ""; public bool infraManual; public List<WallFinish> finWalls = new List<WallFinish>(); public int finTurn = 1; public string finFloor = "", finWall = "", finCeiling = ""; public List<RoomFinish> finRooms = new List<RoomFinish>(); public bool coachSeen; public string cloudStamp; public string id; public long revision, createdMs; }   // id, revision: the project in the account (vroom_projects/{id}) and the revision this computer last saw; cloudStamp: when it was last sent or taken (ApartmentWallBuilder.Cloud.cs)
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
@@ -65,6 +65,8 @@ namespace VRoom
             project.rooms = _roomLabels;
             project.infra = _infra;
             project.infraMode = _infraMode;
+            project.infraSig = _infraSig; project.infraManual = _infraManual;
+            project.finWalls = _finWalls; project.finTurn = _finTurn; project.finFloor = _finFloor; project.finWall = _finWall; project.finCeiling = _finCeiling; project.finRooms = _finRooms;
             if (!FurnitureLoading) project.furniture = CollectFurniture();   // while pieces are still being restored the saved list stays as it is
         }
 
@@ -147,6 +149,11 @@ namespace VRoom
             _roomLabels = new List<RoomLabel>(_projects[index].rooms ?? new List<RoomLabel>());
             _infra = new List<InfraItem>(_projects[index].infra ?? new List<InfraItem>());
             _infraMode = _projects[index].infraMode;
+            _infraSig = _projects[index].infraSig ?? ""; _infraManual = _projects[index].infraManual;
+            _finWalls = new List<WallFinish>(_projects[index].finWalls ?? new List<WallFinish>()); _finTurn = _projects[index].finTurn == 0 ? 1 : _projects[index].finTurn; _finFloor = _projects[index].finFloor ?? ""; _finWall = _projects[index].finWall ?? ""; _finCeiling = _projects[index].finCeiling ?? "";
+            _finRooms = new List<RoomFinish>(_projects[index].finRooms ?? new List<RoomFinish>());
+            FinishSetRoomQuiet(-1);
+            _repairInfra = true;
             _infraNextId = 1;
             foreach (var item in _infra) _infraNextId = Mathf.Max(_infraNextId, item.id + 1);
             _infraEditNet = -1;
@@ -293,6 +300,7 @@ namespace VRoom
             PlacementGUI();           // a piece of furniture carried by the mouse
             if (Event.current.type != EventType.Repaint) InfraGUI();   // clicks and drags on the pieces of the networks
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels
+            FinishGUI();              // a click on a room chooses it on the finishes page
             ModesGUI();               // mouse and keys of god mode and walking
             HistoryKeys();            // Ctrl+Z and Ctrl+Y
             OpeningKeys();            // Escape leaves the tool, Delete removes the selected door or window
@@ -489,6 +497,7 @@ namespace VRoom
             UpdateFloorAndCollider(pts, wallMesh);
             BuildFittings();
             DestroyNetworks();
+            DestroyFinishes();
             ApplyLayerView();
             if (Dragging || VrMode) return;   // the camera stays still while dragging (and in VR the headset owns it)
             if (_plan2D) FramePlan(pts);
@@ -555,6 +564,7 @@ namespace VRoom
         {
             UpdateModes();
             UpdateDoors();
+            InfraSync();
             if (_page == Page.Editor && (_cur < 0 || _cur >= _projects.Count)) { _cur = -1; _page = Page.Projects; } // never stay on the editor without a project
             if (_pending == null) return;
             var action = _pending;

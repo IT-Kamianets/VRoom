@@ -20,7 +20,7 @@ namespace VRoom
         const float TopH = 88f, BottomH = 70f, RailW = 120f, RightW = 0f, ToolbarH = 0f;
 
         // the left panel is wider on the furniture page: the catalog shows three cards in a row
-        float LeftW => _page == Page.EditFurniture ? 600f : _page == Page.Chat ? 520f : 360f;
+        float LeftW => _page == Page.EditFurniture || _page == Page.EditFinish ? 600f : _page == Page.Chat ? 520f : 360f;
 
         // the colours follow the theme (light by default); see ApplyColors
         static Color Bg, Panel, PanelHi, Line, Accent, AccentDim, TextC, Muted, Good, Bad, AvatarBg;
@@ -45,7 +45,7 @@ namespace VRoom
             }
         }
 
-        enum Page { ViewSimple, ViewTech, ViewEmpty, EditFurniture, EditTech, EditWalls, Chat }
+        enum Page { ViewSimple, ViewTech, ViewEmpty, EditFurniture, EditTech, EditWalls, EditFinish, Chat }
 
         ApartmentWallBuilder _b;
         TMP_FontAsset _font;
@@ -82,17 +82,17 @@ namespace VRoom
         static readonly Page[][] RailPages =
         {
             new[] { Page.ViewSimple, Page.ViewTech, Page.ViewEmpty },
-            new[] { Page.EditFurniture, Page.EditTech, Page.EditWalls, Page.Chat },
+            new[] { Page.EditFurniture, Page.EditTech, Page.EditWalls, Page.EditFinish, Page.Chat },
         };
         static readonly string[][] RailNames =
         {
             new[] { "Простий", "Інфра-структура", "Порожній" },
-            new[] { "Меблі", "Інфра-структура", "Стіни", "Чат" },
+            new[] { "Меблі", "Інфра-структура", "Стіни", "Оздоблення", "Чат" },
         };
         static readonly string[][] RailIcons =
         {
             new[] { "cube", "gear", "room" },
-            new[] { "cube", "gear", "room", "chat" },
+            new[] { "cube", "gear", "room", "paint", "chat" },
         };
         static readonly string[] UtilityNames = { "Електрика", "Сантехніка", "ОВК: опалення, вентиляція", "Газ", "Слабкострумові мережі" };
 
@@ -1166,6 +1166,8 @@ namespace VRoom
             if (tab == 0) _lastViewPage = page; else _lastEditPage = page;
 
             // what is drawn follows the page: the viewing pages choose the layer view, editing always shows the simple one
+            _b.SetWallPoints(page == Page.EditWalls || page == Page.EditFurniture, page == Page.EditWalls);
+            _b.SetFinishPage(page == Page.EditFinish);
             _b.SetLayerView(page == Page.ViewTech || page == Page.EditTech ? 1 : page == Page.ViewEmpty ? 2 : 0);
             if (page != Page.EditTech) _b.InfraSetEditNet(-1);
 
@@ -1179,7 +1181,7 @@ namespace VRoom
         void RefreshAll()
         {
             RefreshChrome();
-            if (_page == Page.EditWalls) RefreshRoomStatus(); else if (_page != Page.Chat) BuildLeft();   // the chat page keeps what was typed and the stream that is coming in
+            if (_page == Page.EditWalls) RefreshRoomStatus(); else if (_page == Page.EditFinish) RefreshFinishRooms(); else if (_page != Page.Chat) BuildLeft();   // the chat page keeps what was typed and the stream that is coming in
             _rightSignature = "";   // rebuilt by Update
             RefreshBottom();
         }
@@ -1236,6 +1238,7 @@ namespace VRoom
                 case Page.ViewEmpty: BuildViewEmpty(); break;
                 case Page.EditFurniture: BuildObjects(); break;
                 case Page.EditTech: BuildEditTech(); break;
+                case Page.EditFinish: BuildFinish(); break;
                 case Page.Chat: BuildChat(); break;
                 default: BuildRoom(); break;
             }
@@ -1904,6 +1907,20 @@ namespace VRoom
                     segs.Add(new[] { new Vector2(76f, 76f), new Vector2(76f, 20f) });
                     segs.Add(new[] { new Vector2(76f, 20f), new Vector2(58f, 20f) });
                     segs.Add(new[] { new Vector2(38f, 20f), new Vector2(20f, 20f) });
+                    break;
+                case "paint":
+                    segs.Add(new[] { new Vector2(18f, 80f), new Vector2(72f, 80f) });
+                    segs.Add(new[] { new Vector2(72f, 80f), new Vector2(72f, 56f) });
+                    segs.Add(new[] { new Vector2(72f, 56f), new Vector2(18f, 56f) });
+                    segs.Add(new[] { new Vector2(18f, 56f), new Vector2(18f, 80f) });
+                    segs.Add(new[] { new Vector2(72f, 68f), new Vector2(82f, 68f) });
+                    segs.Add(new[] { new Vector2(82f, 68f), new Vector2(82f, 46f) });
+                    segs.Add(new[] { new Vector2(82f, 46f), new Vector2(46f, 46f) });
+                    segs.Add(new[] { new Vector2(46f, 46f), new Vector2(46f, 30f) });
+                    segs.Add(new[] { new Vector2(40f, 30f), new Vector2(52f, 30f) });
+                    segs.Add(new[] { new Vector2(40f, 30f), new Vector2(40f, 14f) });
+                    segs.Add(new[] { new Vector2(52f, 30f), new Vector2(52f, 14f) });
+                    segs.Add(new[] { new Vector2(40f, 14f), new Vector2(52f, 14f) });
                     break;
                 case "user":
                     rings.Add(new Vector3(48f, 62f, 15f));

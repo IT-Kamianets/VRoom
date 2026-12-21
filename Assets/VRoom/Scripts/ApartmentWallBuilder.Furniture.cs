@@ -668,10 +668,27 @@ namespace VRoom
             {
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
                 var local = new Ray(piece.transform.InverseTransformPoint(ray.origin), piece.transform.InverseTransformDirection(ray.direction));
-                if (info.Local.IntersectRay(local, out float distance) && distance < bestDistance) { bestDistance = distance; best = piece; }
+                if (!info.Local.IntersectRay(local, out float distance)) continue;
+                // the distance along the real ray, so it can be compared with the walls
+                float world = Vector3.Distance(ray.origin, piece.transform.TransformPoint(local.GetPoint(distance)));
+                if (IsHiddenByWall(ray, world)) continue;   // a piece that cannot be seen behind a wall cannot be taken either
+                if (world < bestDistance) { bestDistance = world; best = piece; }
             }
 
             return best;
+        }
+
+        // True when a wall stands between the camera and the point at this distance along the ray.
+        bool IsHiddenByWall(Ray ray, float distance)
+        {
+            if (LayerView == 1) return false;   // the walls are see-through there
+            foreach (var hit in Physics.RaycastAll(ray, distance - 0.02f))
+            {
+                var t = hit.collider.transform;
+                if ((_wall != null && t.IsChildOf(_wall.transform)) || (_innerObject != null && t.IsChildOf(_innerObject.transform))) return true;
+            }
+
+            return false;
         }
 
         // ---------------------------------------------------------------- frames
@@ -922,11 +939,13 @@ namespace VRoom
                 }
                 else if (_carryExisting)
                 {
+                    var moved = _carry;
                     if (_carryBefore != null) PushSnapshot(_carryBefore);
                     _carry = null;
                     Save();
                     _error = false;
                     _message = "Переміщено.";
+                    FurnitureObstruction(moved);
                     Version++;
                 }
                 else
@@ -938,6 +957,7 @@ namespace VRoom
                     Save();
                     _error = false;
                     _message = "«" + _info[placed].Title + "» поставлено. Права кнопка миші на меблях: повернути або видалити.";
+                    FurnitureObstruction(placed);
                     _carry = null;
                     if (e.shift)
                     {

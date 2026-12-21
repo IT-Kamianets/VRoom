@@ -223,6 +223,7 @@ namespace VRoom
             }
 
             ApplyNetworks();
+            ApplyFinishes();
         }
 
         // Walls turn see-through in the technical view, so the networks inside the rooms can be seen through them.

@@ -340,22 +340,6 @@ namespace VRoom
             ApplyGod();
         }
 
-        // The view moves when the mouse touches the edge of the screen, like in The Sims 4 (not above the panels).
-        Vector3 EdgeScroll()
-        {
-            if (!_mouseKnown || _looking) return Vector3.zero;
-            float s = Screen.height / 900f;
-            if (OverUi(_mouseGui, s)) return Vector3.zero;
-            const float edge = 6f;
-            var step = Vector3.zero;
-            var ahead = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.forward;
-            var side = Quaternion.Euler(0f, _godYaw, 0f) * Vector3.right;
-            if (_mouseGui.y <= edge) step += ahead;
-            else if (_mouseGui.y >= Screen.height - edge) step -= ahead;
-            if (_mouseGui.x <= edge) step -= side;
-            else if (_mouseGui.x >= Screen.width - edge) step += side;
-            return step;
-        }
 
         void UpdateModes()
         {
@@ -374,7 +358,6 @@ namespace VRoom
                 if (_keyBack) step -= ahead;
                 if (_keyRight) step += side;
                 if (_keyLeft) step -= side;
-                if (step.sqrMagnitude <= 0f) step = EdgeScroll();
                 if (step.sqrMagnitude > 0f)
                 {
                     _godTarget += step.normalized * (_godDistance * 0.6f * (_keyRun ? 2.5f : 1f)) * Time.deltaTime;

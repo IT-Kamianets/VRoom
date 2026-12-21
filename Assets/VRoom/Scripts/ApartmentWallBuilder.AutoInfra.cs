@@ -15,6 +15,7 @@ namespace VRoom
         public float x, z, h;
         public float nx, nz;
         public float w;          // width of a radiator
+        public int gang;         // a socket: how many sockets in one frame (0 or 1 = single, 2 = double, 3 = triple ...)
     }
 
     /// <summary>
@@ -81,6 +82,8 @@ namespace VRoom
             if (!_closed || _gState == null || _rooms.Count == 0) return "Спочатку накресліть замкнений контур і стіни квартири.";
             PushUndo();
             _infraMode = 1;
+            _infraManual = false;
+            _infraSig = PlanSignature();
             for (int i = 0; i < _utilities.Length; i++) _utilities[i] = true;
             _infraSel = -1;
             _infraAdding = null;
@@ -115,13 +118,93 @@ namespace VRoom
             return RoomKind.Room;
         }
 
+        static bool IsBedroom(string name)
+        {
+            var n = (name ?? "").ToLowerInvariant();
+            return n.Contains("спальн") || n.Contains("дитяч") || n.Contains("кабінет");
+        }
+
+        // ---------------------------------------------------------------- the networks follow the plan
+
+        string _infraSig = "";      // the plan the networks were laid out for
+        bool _infraManual;          // the person moved or added something: a changed plan no longer lays everything out again
+
+        static string Fx(float v) => Mathf.Round(v * 1000f).ToString();
+
+        string PlanSignature()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var w in _walls)
+            {
+                sb.Append(Fx(w.width)).Append(',').Append(Fx(w.height)).Append(',').Append(Fx(w.angle)).Append('[');
+                if (w.openings != null) foreach (var o in w.openings) sb.Append(Fx(o.pos)).Append(',').Append(Fx(o.width)).Append(',').Append(Fx(o.sill)).Append(',').Append(Fx(o.height)).Append(o.window ? 'w' : 'd').Append(o.hingeEnd ? 'h' : '-').Append(';');
+                sb.Append(']');
+            }
+
+            sb.Append('|');
+            foreach (var w in _inner)
+            {
+                sb.Append(Fx(w.x1)).Append(',').Append(Fx(w.z1)).Append(',').Append(Fx(w.x2)).Append(',').Append(Fx(w.z2)).Append(',').Append(Fx(w.thickness)).Append('[');
+                if (w.openings != null) foreach (var o in w.openings) sb.Append(Fx(o.pos)).Append(',').Append(Fx(o.width)).Append(',').Append(Fx(o.sill)).Append(',').Append(Fx(o.height)).Append(o.window ? 'w' : 'd').Append(o.hingeEnd ? 'h' : '-').Append(';');
+                sb.Append(']');
+            }
+
+            sb.Append('|');
+            foreach (var r in _rooms) sb.Append(r.name).Append('@').Append(Fx(r.area)).Append(';');
+            return sb.ToString();
+        }
+
+        bool PlanHasDoorAndWindow()
+        {
+            bool door = false, window = false;
+            void Look(Opening[] list) { if (list == null) return; foreach (var o in list) { if (o.window) window = true; else door = true; } }
+            foreach (var w in _walls) Look(w.openings);
+            foreach (var w in _inner) Look(w.openings);
+            return door && window;
+        }
+
+        /// <summary>The networks are built from the walls, doors and windows of the plan and the names of the rooms, and nothing else:
+        /// until the plan has a door and a window there are none, and when the plan changes they are laid out again.</summary>
+        void InfraSync()
+        {
+            if (VrMode || !Ready || !_closed || _gState == null || _rooms.Count == 0 || Dragging || _infraDrag) return;
+            bool auto = _infraMode == 1 || (_infraMode == 0 && !PlanMatchesNetworks());
+            if (!auto) return;
+            string sig = PlanSignature();
+            if (sig == _infraSig) return;
+            bool first = _infraSig.Length == 0;
+            _infraSig = sig;
+            _infraMode = 1;
+            if (_infraManual && _infra.Count > 0 && !first)
+            {
+                _repairInfra = true;   // the person's own places stay; only what the new plan blocks is moved
+                RefreshInfra(true);
+                return;
+            }
+
+            _infraSel = -1;
+            _infraAdding = null;
+            if (!PlanHasDoorAndWindow())
+            {
+                if (_infra.Count == 0 && !first) return;
+                _infra.Clear();
+                _infraManual = false;
+                RefreshInfra(true);
+                return;
+            }
+
+            _infraManual = false;
+            GenerateInfra();
+            RefreshInfra(true);
+        }
+
         struct InfraSpot { public Vector2 p, n; public bool corner; }
 
         sealed class InfraDoor
         {
             public Vector2 a, b, mid, dir, n;
-            public bool window, exterior;
-            public float width;
+            public bool window, exterior, hingeB;   // hingeB: the hinge is at the b end of the opening
+            public float width, sill, height;
             public int ra, rb;
         }
 
@@ -201,7 +284,7 @@ namespace VRoom
                         var normal = new Vector2(-dir.y, dir.x);
                         foreach (var op in OpsOf(wk, w))
                         {
-                            var d = new InfraDoor { window = op.window, width = op.width, dir = dir, n = normal, exterior = wk == 1 };
+                            var d = new InfraDoor { window = op.window, width = op.width, hingeB = op.hingeEnd, sill = op.window ? op.sill : 0f, height = op.window ? op.height : Mathf.Max(op.height, 2.0f), dir = dir, n = normal, exterior = wk == 1 };
                             d.a = a + dir * (op.pos - op.width * 0.5f);
                             d.b = a + dir * (op.pos + op.width * 0.5f);
                             d.mid = (d.a + d.b) * 0.5f;
@@ -223,6 +306,12 @@ namespace VRoom
                 _iAdj[d.ra].Add((di, d.rb));
                 _iAdj[d.rb].Add((di, d.ra));
             }
+
+            if (_repairInfra)
+            {
+                _repairInfra = false;
+                if (_infraMode == 1 && InfRepair()) Version++;
+            }
         }
 
         float InfDDoor(Vector2 p)
@@ -239,7 +328,59 @@ namespace VRoom
             return m;
         }
 
-        bool InfFree(Vector2 p, float door, float win) => InfDDoor(p) >= door && InfDWin(p) >= win;
+        // The place a door leaf sweeps when it opens: a circle round the hinge as wide as the door. A socket or a switch there is hidden
+        // behind the open leaf (also on the wall at right angles to the door), so such places are not used.
+        bool InfLeafZone(Vector2 p)
+        {
+            foreach (var d in _iDoors)
+            {
+                if (d.window) continue;
+                var hinge = d.hingeB ? d.b : d.a;
+                if (Vector2.Distance(p, hinge) < Vector2.Distance(d.a, d.b) + 0.15f) return true;
+            }
+
+            return false;
+        }
+
+        bool _repairInfra;   // a project was just opened: pieces that stand in a bad place are moved to a good one
+
+        /// <summary>Moves the sockets, switches and boards that stand in the doorway or where a door leaf opens to the nearest good place of the
+        /// same room. Returns true when something moved.</summary>
+        bool InfRepair()
+        {
+            bool moved = false;
+            foreach (var it in _infra)
+            {
+                if (it.kind != "socket" && it.kind != "switch" && it.kind != "lvpoint" && it.kind != "panel" && it.kind != "board") continue;
+                var p = InfP(it);
+                if (!InfLeafZone(p) && InfDDoor(p) >= 0.2f) continue;
+                int room = InfRoomOf(it);
+                if (room < 0 || room >= _iSpots.Length) continue;
+                float door = it.kind == "switch" ? 0.25f : it.kind == "panel" ? 0.45f : 0.5f;
+                bool found = false;
+                float best = float.MaxValue;
+                InfraSpot bs = default;
+                foreach (var s in _iSpots[room])
+                {
+                    if (!InfFree(s.p, door, 0.3f)) continue;
+                    bool crowded = false;
+                    foreach (var o in _infra)
+                        if (o != it && o.net == it.net && InfRoomOf(o) == room && Vector2.Distance(InfP(o), s.p) < 0.4f) { crowded = true; break; }
+                    if (crowded) continue;
+                    float d = (s.p - p).sqrMagnitude;
+                    if (d < best) { best = d; bs = s; found = true; }
+                }
+
+                if (!found) continue;
+                it.x = bs.p.x; it.z = bs.p.y; it.nx = bs.n.x; it.nz = bs.n.y;
+                moved = true;
+            }
+
+            return moved;
+        }
+
+
+        bool InfFree(Vector2 p, float door, float win) => InfDDoor(p) >= door && InfDWin(p) >= win && !InfLeafZone(p);
 
         List<(int door, int room)> InfChain(int from, int to)
         {
@@ -333,6 +474,49 @@ namespace VRoom
             }
 
             return -1;
+        }
+
+        /// <summary>The real surface of the wall nearest to a point, and the direction out of it into the room. The grid spots lie up to a
+        /// cell from the wall, so a fitting placed on them would hang in the air: this puts it on the wall itself.</summary>
+        bool InfWallFace(Vector2 p, out Vector2 face, out Vector2 normal)
+        {
+            float best = float.MaxValue;
+            var bestFace = p;
+            var bestNormal = Vector2.zero;
+            void Try(Vector2 from, Vector2 to, float half)
+            {
+                if ((to - from).sqrMagnitude < 1e-6f) return;
+                var c = ClosestOnSegment(p, from, to);
+                float gap = Vector2.Distance(p, c) - half;
+                if (gap >= best) return;
+                var dir = p - c;
+                if (dir.sqrMagnitude < 1e-8f) return;
+                best = gap;
+                bestNormal = dir.normalized;
+                bestFace = c + bestNormal * half;
+            }
+
+            if (_closed && _walls.Count >= 3)
+            {
+                var pts = Points();
+                for (int i = 0; i + 1 < pts.Count; i++) Try(pts[i], pts[i + 1], thickness * 0.5f);
+            }
+
+            foreach (var w in _inner)
+            {
+                InnerEnds(w, out var ia, out var ib);
+                Try(ia, ib, Mathf.Max(w.thickness, 0.05f) * 0.5f);
+            }
+
+            face = bestFace;
+            normal = bestNormal;
+            return best < 0.5f;
+        }
+        static Vector2 ClosestOnSegment(Vector2 p, Vector2 a, Vector2 b)
+        {
+            var ab = b - a;
+            float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+            return a + ab * t;
         }
 
         InfraItem InfAdd(string kind, Vector2 p, Vector2 n, float h = -1f, float w = 0f)
@@ -574,6 +758,7 @@ namespace VRoom
                         if (!Pick(room, out var so, s =>
                         {
                             if (!InfFree(s.p, 0.5f, 0.3f)) return NEG;
+                            if (kind[room] == RoomKind.Bath) foreach (var w in _infra) if (w.net == 1 && Vector2.Distance(s.p, InfP(w)) < 0.7f) return NEG;   // not near water
                             foreach (var g in gasAvoid) if (Vector2.Distance(s.p, g) < 0.5f) return NEG;
                             return Mathf.Min(DUsed(room, s.p), 2.5f);
                         })) break;
@@ -595,10 +780,18 @@ namespace VRoom
                 if (Pick(r, out heat, s => !InfFree(s.p, 0.5f, 0.3f) || DUsed(rr, s.p) < 0.4f ? NEG : -Mathf.Abs(Vector2.Distance(s.p, wrSpot.p) - 0.7f))) { heatRoom = r; break; }
             }
 
-            if (heatRoom < 0 && panelRoom >= 0 && hasPanel)
+            // no bathroom to take it: the riser goes to the kitchen, then a hall, then a living room, and a bedroom last of all
+            for (int pass = 0; pass < 4 && heatRoom < 0; pass++)
             {
-                var panelSpot = panel;
-                if (Pick(panelRoom, out heat, s => !InfFree(s.p, 0.5f, 0.3f) || Vector2.Distance(s.p, panelSpot.p) < 1f || DUsed(panelRoom, s.p) < 0.5f ? NEG : -Vector2.Distance(s.p, panelSpot.p))) heatRoom = panelRoom;
+                for (int r = 0; r < nr && heatRoom < 0; r++)
+                {
+                    bool sleeping = IsBedroom(_rooms[r].name);
+                    int rank = kind[r] == RoomKind.Kitchen ? 0 : kind[r] == RoomKind.Hall ? 1 : kind[r] == RoomKind.Room && !sleeping ? 2 : kind[r] == RoomKind.Room ? 3 : -1;
+                    if (rank != pass) continue;
+                    var from = hasPanel ? panel.p : _rooms[r].point;
+                    int rr = r;
+                    if (Pick(r, out heat, s => !InfFree(s.p, 0.5f, 0.3f) || DUsed(rr, s.p) < 0.5f || (hasPanel && Vector2.Distance(s.p, from) < 1f) ? NEG : -Vector2.Distance(s.p, from))) heatRoom = r;
+                }
             }
 
             if (heatRoom >= 0)
@@ -616,7 +809,6 @@ namespace VRoom
                     nRadiators++;
                     if (kind[r] == RoomKind.Room)
                     {
-                        InfAdd("valve", d.mid + inward * 0.1f, inward);   // supply valve above the window
                         nVents++;
                     }
                 }
@@ -679,6 +871,156 @@ namespace VRoom
         string NameOf(int room) => room >= 0 && room < _rooms.Count && _rooms[room].name.Length > 0 ? _rooms[room].name : "Кімната " + (room + 1);
 
         // ---------------------------------------------------------------- drawing the pieces and their lines
+
+        // ---------------------------------------------------------------- electrical fittings that look like the real thing
+
+        Material _plateMaterial, _darkMaterial;
+
+        Material FittingMaterial(bool dark)
+        {
+            ref var m = ref _plateMaterial;
+            if (dark) m = ref _darkMaterial;
+            if (m != null) return m;
+            var shader = _networkMaterials[0] != null ? _networkMaterials[0].shader : Shader.Find("Universal Render Pipeline/Lit");
+            var c = dark ? new Color(0.12f, 0.12f, 0.13f) : new Color(0.96f, 0.96f, 0.94f);
+            m = new Material(shader) { color = c };
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", dark ? 0.2f : 0.35f);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+            return m;
+        }
+
+        GameObject Part(int network, PrimitiveType type, Vector3 pos, Quaternion rot, Vector3 scale, bool dark)
+        {
+            var go = GameObject.CreatePrimitive(type);
+            Destroy(go.GetComponent<Collider>());
+            go.transform.SetParent(_networkGroups[network].transform, false);
+            go.transform.SetPositionAndRotation(pos, rot);
+            go.transform.localScale = scale;
+            go.GetComponent<Renderer>().sharedMaterial = FittingMaterial(dark);
+            return go;
+        }
+
+        /// <summary>A socket, a switch or a data outlet: a white plate on the wall facing into the room (n), with its socket holes or rocker.</summary>
+        void WallFitting(string kind, int network, Vector3 pos, Vector2 n, int gang = 1)
+        {
+            gang = Mathf.Clamp(gang, 1, 5);
+            const float pitch = 0.071f;   // one socket of a frame is 7.1 cm wide
+            var dir = n.sqrMagnitude > 1e-6f ? new Vector3(n.x, 0f, n.y).normalized : Vector3.forward;
+            var face = Quaternion.LookRotation(dir);
+            var disc = face * Quaternion.Euler(90f, 0f, 0f);   // a cylinder's axis turned to point out of the wall
+            Part(network, PrimitiveType.Cube, pos + dir * 0.007f, face, new Vector3(0.08f + (gang - 1) * pitch, 0.08f, 0.014f), false);
+            for (int g = 0; g < gang; g++)
+            {
+                var at = pos + face * new Vector3((g - (gang - 1) * 0.5f) * pitch, 0f, 0f);
+                if (kind == "socket")
+                {
+                    Part(network, PrimitiveType.Cylinder, at + dir * 0.0145f, disc, new Vector3(0.056f, 0.0015f, 0.056f), false);
+                    Part(network, PrimitiveType.Cylinder, at + dir * 0.016f, disc, new Vector3(0.036f, 0.001f, 0.036f), true);
+                    foreach (float s in new[] { -0.009f, 0.009f })
+                        Part(network, PrimitiveType.Cylinder, at + dir * 0.0165f + face * new Vector3(s, 0f, 0f), disc, new Vector3(0.006f, 0.001f, 0.006f), false);
+                }
+                else if (kind == "switch")
+                {
+                    Part(network, PrimitiveType.Cube, at + dir * 0.0155f, face, new Vector3(0.05f, 0.058f, 0.003f), false);
+                    Part(network, PrimitiveType.Cube, at + dir * 0.0172f, face, new Vector3(0.05f, 0.002f, 0.001f), true);
+                }
+                else
+                    Part(network, PrimitiveType.Cube, at + dir * 0.0152f, face, new Vector3(0.026f, 0.02f, 0.002f), true);
+            }
+        }
+
+        /// <summary>A panel radiator: a white panel on the wall with vertical ribs on its front, turned into the room (n).</summary>
+        void Radiator(Vector3 centre, Vector2 n, Vector2 along, float width)
+        {
+            var nv = n.sqrMagnitude > 1e-6f ? new Vector3(n.x, 0f, n.y).normalized : Vector3.forward;
+            var av = along.sqrMagnitude > 1e-6f ? new Vector3(along.x, 0f, along.y).normalized : Vector3.Cross(Vector3.up, nv);
+            var rot = Quaternion.LookRotation(av);
+            var fwd = rot * Vector3.forward;
+            var wall = centre + nv * 0.03f;
+            Part(2, PrimitiveType.Cube, wall + nv * 0.02f, rot, new Vector3(0.04f, 0.5f, width), false);
+            int ribs = Mathf.Max(3, Mathf.RoundToInt(width / 0.07f));
+            for (int i = 0; i < ribs; i++)
+            {
+                float t = ribs == 1 ? 0f : (i / (ribs - 1f) - 0.5f) * (width - 0.06f);
+                Part(2, PrimitiveType.Cube, wall + nv * 0.055f + fwd * t, rot, new Vector3(0.03f, 0.46f, 0.035f), false);
+            }
+
+            foreach (float e in new[] { -1f, 1f })   // the pipe stubs at the bottom corners
+                Part(2, PrimitiveType.Cylinder, wall + nv * 0.02f + fwd * (e * (width * 0.5f - 0.04f)) + Vector3.down * 0.27f, Quaternion.identity, new Vector3(0.025f, 0.03f, 0.025f), true);
+        }
+
+        // ---------------------------------------------------------------- bare walls: pipes that come out of the wall, ready for the fixtures
+
+        static readonly Color ColdPipe = new Color(0.25f, 0.55f, 0.95f);
+        static readonly Color HotPipe = new Color(0.92f, 0.25f, 0.22f);
+        static readonly Color DrainPipe = new Color(0.62f, 0.64f, 0.68f);
+        static readonly Color GasPipe = new Color(0.98f, 0.80f, 0.12f);
+        readonly Dictionary<int, Material> _pipeMaterials = new Dictionary<int, Material>();
+
+        Material PipeMaterial(Color c, float metallic = 0f)
+        {
+            int key = (Mathf.RoundToInt(c.r * 255f) << 16) | (Mathf.RoundToInt(c.g * 255f) << 8) | Mathf.RoundToInt(c.b * 255f) | (metallic > 0f ? 1 << 24 : 0);
+            if (_pipeMaterials.TryGetValue(key, out var m) && m != null) return m;
+            var shader = _networkMaterials[0] != null ? _networkMaterials[0].shader : Shader.Find("Universal Render Pipeline/Lit");
+            m = new Material(shader) { color = c };
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", metallic > 0f ? 0.7f : 0.4f);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            _pipeMaterials[key] = m;
+            return m;
+        }
+
+        GameObject PartM(int network, PrimitiveType type, Vector3 pos, Quaternion rot, Vector3 scale, Material material)
+        {
+            var go = GameObject.CreatePrimitive(type);
+            Destroy(go.GetComponent<Collider>());
+            go.transform.SetParent(_networkGroups[network].transform, false);
+            go.transform.SetPositionAndRotation(pos, rot);
+            go.transform.localScale = scale;
+            go.GetComponent<Renderer>().sharedMaterial = material;
+            return go;
+        }
+
+        static Vector3 Dir3(Vector2 n) => n.sqrMagnitude > 1e-6f ? new Vector3(n.x, 0f, n.y).normalized : Vector3.forward;
+
+        /// <summary>A short pipe that comes out of the wall at a height, sideways from the point by offset, with a chrome ring on its end.</summary>
+        void WallPipe(int network, Vector2 onWall, Vector2 n, float offset, float h, Color color, float diameter = 0.024f, float length = 0.07f)
+        {
+            var dir = Dir3(n);
+            var side = Vector3.Cross(Vector3.up, dir);
+            var start = new Vector3(onWall.x, h, onWall.y) + side * offset;
+            var axis = Quaternion.LookRotation(dir) * Quaternion.Euler(90f, 0f, 0f);
+            PartM(network, PrimitiveType.Cylinder, start + dir * (length * 0.5f), axis, new Vector3(diameter, length * 0.5f, diameter), PipeMaterial(color));
+            PartM(network, PrimitiveType.Cylinder, start + dir * (length - 0.004f), axis, new Vector3(diameter * 1.5f, 0.005f, diameter * 1.5f), PipeMaterial(new Color(0.8f, 0.82f, 0.85f), 0.8f));
+        }
+
+        /// <summary>A pipe that goes up the wall from the floor.</summary>
+        void RiserPipe(int network, Vector2 onWall, Vector2 n, float offset, float top, Color color, float diameter)
+        {
+            var dir = Dir3(n);
+            var side = Vector3.Cross(Vector3.up, dir);
+            var pos = new Vector3(onWall.x, top * 0.5f, onWall.y) + dir * (diameter * 0.5f + 0.02f) + side * offset;
+            PartM(network, PrimitiveType.Cylinder, pos, Quaternion.identity, new Vector3(diameter, top * 0.5f, diameter), PipeMaterial(color));
+        }
+
+        /// <summary>A white box fixed to the wall (a panel, a board).</summary>
+        void WallBox(int network, Vector2 onWall, Vector2 n, float h, Vector3 size)
+        {
+            var dir = Dir3(n);
+            var face = Quaternion.LookRotation(dir);
+            var centre = new Vector3(onWall.x, h, onWall.y) + dir * (size.z * 0.5f);
+            Part(network, PrimitiveType.Cube, centre, face, size, false);
+            Part(network, PrimitiveType.Cube, centre + dir * (size.z * 0.5f + 0.001f) + Vector3.up * (size.y * 0.38f), face, new Vector3(size.x * 0.8f, size.y * 0.08f, 0.003f), true);   // the label strip
+            Part(network, PrimitiveType.Cube, centre + dir * (size.z * 0.5f + 0.001f) + face * new Vector3(size.x * 0.38f, -size.y * 0.1f, 0f), face, new Vector3(0.02f, size.y * 0.16f, 0.006f), true);   // the handle
+        }
+
+        /// <summary>A ceiling lamp: a flat white disc with a warm light in the middle.</summary>
+        void CeilingLamp(Vector3 pos)
+        {
+            Part(0, PrimitiveType.Cylinder, pos, Quaternion.identity, new Vector3(0.3f, 0.02f, 0.3f), false);
+            Part(0, PrimitiveType.Cylinder, pos + Vector3.down * 0.015f, Quaternion.identity, new Vector3(0.2f, 0.01f, 0.2f), false);
+        }
 
         // A box turned along a direction on the plan: size = across, height, along.
         void OBox(int network, Vector3 center, Vector3 size, Vector2 along)
@@ -755,17 +1097,26 @@ namespace VRoom
             {
                 var p = InfP(it);
                 var n = InfN(it);
+                switch (it.kind)
+                {
+                    case "socket": case "switch": case "lvpoint": case "panel": case "board": case "radiator": case "towel": case "vent": case "valve":
+                    case "wriser": case "hriser": case "gasriser": case "cooker":
+                    case "toilet": case "basin": case "bath": case "washer": case "sink": case "dishwasher":
+                        if (InfWallFace(p, out var onWall, out var outOfWall)) { p = onWall; n = outOfWall; }   // fixed to the wall itself
+                        break;
+                }
+
                 var along = new Vector2(-n.y, n.x);
                 int room = InfRoomOf(it);
                 switch (it.kind)
                 {
                     case "panel":
-                        OBox(E, V3(p, it.h), new Vector3(0.12f, 0.6f, 0.45f), along);
+                        WallBox(E, p, n, it.h, new Vector3(0.45f, 0.6f, 0.12f));
                         InfDraw(E, 0.035f, new List<Vector3> { V3(p, it.h + 0.3f), V3(p, Ceil) });
                         if (lampOfRoom.TryGetValue(room, out var panelLamp)) InfDraw(E, 0.035f, InfPoly(p, null, InfP(panelLamp), Ceil));
                         break;
                     case "lamp":
-                        Box(E, V3(p, it.h), new Vector3(0.3f, 0.06f, 0.3f));
+                        CeilingLamp(V3(p, it.h));
                         if (panel == null || room < 0) break;
                         if (lampOfRoom.TryGetValue(room, out var first) && first != it) { InfDraw(E, 0.035f, InfPoly(InfP(first), null, p, Ceil)); break; }
                         if (room == panelRoom) break;   // drawn from the panel
@@ -777,7 +1128,7 @@ namespace VRoom
                         break;
                     case "switch":
                     case "socket":
-                        OBox(E, V3(p, it.h), it.kind == "switch" ? new Vector3(0.04f, 0.08f, 0.08f) : new Vector3(0.05f, 0.1f, 0.1f), along);
+                        WallFitting(it.kind, E, V3(p, it.h), n, it.gang);
                         if (room >= 0 && Feed(room, out var start, out var ch))
                         {
                             var feed = InfPoly(start, ch, p, Ceil);
@@ -787,22 +1138,34 @@ namespace VRoom
 
                         break;
                     case "wriser":
-                        OBox(W, V3(p, 1.3f), new Vector3(0.22f, 2.6f, 0.22f), along);
+                        RiserPipe(W, p, n, -0.04f, 2.6f, ColdPipe, 0.05f);
+                        RiserPipe(W, p, n, 0.04f, 2.6f, HotPipe, 0.05f);
                         break;
                     case "toilet": case "basin": case "bath": case "washer": case "sink": case "dishwasher":
                         {
-                            Vector3 size; Vector3 centre = V3(p, it.h);
+                            // the bare wall: only the pipes that wait for the fixture (cold, hot, the drain)
                             switch (it.kind)
                             {
-                                case "toilet": size = new Vector3(0.35f, 0.4f, 0.35f); break;
-                                case "basin": size = new Vector3(0.5f, 0.2f, 0.45f); break;
-                                case "bath": size = new Vector3(0.6f, 0.45f, 1.2f); centre += V3(n * 0.25f, 0f); break;
-                                case "washer": size = new Vector3(0.55f, 0.85f, 0.55f); break;
-                                case "sink": size = new Vector3(0.5f, 0.1f, 0.6f); centre += V3(n * 0.25f, 0f); break;
-                                default: size = new Vector3(0.5f, 0.8f, 0.5f); centre += V3(n * 0.25f, 0f); break;
+                                case "toilet":
+                                    WallPipe(W, p, n, -0.2f, it.h, ColdPipe);
+                                    WallPipe(W, p, n, 0f, 0.18f, DrainPipe, 0.11f, 0.08f);
+                                    break;
+                                case "basin":
+                                case "sink":
+                                    WallPipe(W, p, n, -0.075f, it.h, HotPipe);
+                                    WallPipe(W, p, n, 0.075f, it.h, ColdPipe);
+                                    WallPipe(W, p, n, 0f, 0.5f, DrainPipe, 0.05f, 0.07f);
+                                    break;
+                                case "bath":
+                                    WallPipe(W, p, n, -0.075f, it.h, HotPipe);
+                                    WallPipe(W, p, n, 0.075f, it.h, ColdPipe);
+                                    break;
+                                default:   // washing machine, dishwasher
+                                    WallPipe(W, p, n, -0.1f, it.h, ColdPipe);
+                                    WallPipe(W, p, n, 0.1f, 0.55f, DrainPipe, 0.05f, 0.07f);
+                                    break;
                             }
 
-                            OBox(W, centre, size, along);
                             var riser = InfNearest("wriser", it);
                             if (riser == null) break;
                             bool hot = it.kind == "basin" || it.kind == "bath" || it.kind == "sink";
@@ -818,24 +1181,35 @@ namespace VRoom
                             break;
                         }
                     case "hriser":
-                        OBox(H, V3(p, 1.3f), new Vector3(0.2f, 2.6f, 0.2f), along);
+                        RiserPipe(H, p, n, -0.035f, 2.6f, HotPipe, 0.04f);
+                        RiserPipe(H, p, n, 0.035f, 2.6f, new Color(0.75f, 0.35f, 0.3f), 0.04f);
                         break;
                     case "radiator":
                     case "towel":
-                        OBox(H, V3(p, it.h), it.kind == "radiator" ? new Vector3(0.1f, 0.5f, it.w > 0.1f ? it.w : 1f) : new Vector3(0.06f, 0.8f, 0.5f), along);
+                        if (it.kind == "radiator") Radiator(V3(p, it.h), n, along, it.w > 0.1f ? it.w : 1f);
+                        else
+                        {
+                            WallPipe(H, p, n, -0.25f, it.h, HotPipe);
+                            WallPipe(H, p, n, 0.25f, it.h, HotPipe);
+                        }
+
                         var hs = InfNearest("hriser", it);
                         if (hs != null) InfDraw(H, 0.04f, InfPoly(InfP(hs), InfChain(InfRoomOf(hs), room), p, 0.15f));
                         break;
                     case "vent":
-                        OBox(H, V3(p, it.h), new Vector3(0.1f, 0.2f, 0.3f), along);
+                        {
+                            var ventAxis = Quaternion.LookRotation(Dir3(n)) * Quaternion.Euler(90f, 0f, 0f);
+                            Part(H, PrimitiveType.Cylinder, V3(p, it.h) + Dir3(n) * 0.012f, ventAxis, new Vector3(0.18f, 0.012f, 0.18f), false);   // a round grille
+                            Part(H, PrimitiveType.Cylinder, V3(p, it.h) + Dir3(n) * 0.026f, ventAxis, new Vector3(0.12f, 0.004f, 0.12f), true);
+                        }
+
                         InfDraw(H, 0.12f, new List<Vector3> { V3(p, it.h), V3(p, 2.8f) });
                         break;
                     case "valve":
-                        OBox(H, V3(p, it.h), new Vector3(0.1f, 0.05f, 0.25f), along);
-                        break;
+                        break;   // the supply valves over the windows are not shown
                     case "cooker":
-                        OBox(G, V3(p + n * 0.25f, 0.9f), new Vector3(0.5f, 0.05f, 0.5f), along);   // the hob
-                        Box(G, V3(p, it.h), new Vector3(0.1f, 0.1f, 0.1f));                          // the tap
+                        WallPipe(G, p, n, 0f, it.h, GasPipe, 0.022f, 0.09f);                           // the gas pipe with its tap, ready for the cooker
+                        PartM(G, PrimitiveType.Cube, V3(p, it.h) + Dir3(n) * 0.045f, Quaternion.LookRotation(Dir3(n)), new Vector3(0.06f, 0.02f, 0.02f), PipeMaterial(GasPipe));
                         var gr = InfNearest("gasriser", it);
                         if (gr != null)
                         {
@@ -850,15 +1224,15 @@ namespace VRoom
 
                         break;
                     case "gasriser":
-                        InfDraw(G, 0.05f, new List<Vector3> { V3(p, 0.1f), V3(p, 2.2f) });
-                        Box(G, V3(p, it.h), new Vector3(0.25f, 0.3f, 0.2f));                          // the meter
+                        RiserPipe(G, p, n, 0f, 2.2f, GasPipe, 0.045f);
+                        PartM(G, PrimitiveType.Cube, V3(p, it.h) + Dir3(n) * 0.14f, Quaternion.LookRotation(Dir3(n)), new Vector3(0.25f, 0.3f, 0.16f), PipeMaterial(new Color(0.85f, 0.85f, 0.8f)));   // the meter
                         break;
                     case "board":
-                        OBox(L, V3(p, it.h), new Vector3(0.1f, 0.4f, 0.35f), along);
+                        WallBox(L, p, n, it.h, new Vector3(0.35f, 0.4f, 0.1f));
                         InfDraw(L, 0.025f, new List<Vector3> { V3(p, it.h + 0.2f), V3(p, 2.4f) });
                         break;
                     case "lvpoint":
-                        OBox(L, V3(p, it.h), new Vector3(0.05f, 0.1f, 0.1f), along);
+                        WallFitting("lvpoint", L, V3(p, it.h), n);
                         var bd = InfNearest("board", it);
                         if (bd != null)
                         {

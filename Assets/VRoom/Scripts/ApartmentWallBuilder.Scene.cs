@@ -84,6 +84,8 @@ namespace VRoom
                 {
                     ["format"] = 1, ["closed"] = p.closed, ["ox"] = SceneFin(p.ox), ["oz"] = SceneFin(p.oz), ["h0"] = SceneFin(p.h0),
                     ["infraMode"] = p.infraMode, ["coachSeen"] = p.coachSeen,
+                    ["infraSig"] = p.infraSig ?? "", ["infraManual"] = p.infraManual,
+                    ["finFloor"] = p.finFloor ?? "", ["finWall"] = p.finWall ?? "", ["finCeiling"] = p.finCeiling ?? "", ["finTurn"] = p.finTurn,
                 }, "vroom:apartment"),
             };
 
@@ -155,9 +157,25 @@ namespace VRoom
                     new JObject
                     {
                         ["part"] = "infra", ["id"] = it.id, ["net"] = it.net, ["kind"] = it.kind ?? "", ["x"] = SceneFin(it.x), ["z"] = SceneFin(it.z),
-                        ["h"] = SceneFin(it.h), ["nx"] = SceneFin(it.nx), ["nz"] = SceneFin(it.nz), ["w"] = SceneFin(it.w),
+                        ["h"] = SceneFin(it.h), ["nx"] = SceneFin(it.nx), ["nz"] = SceneFin(it.nz), ["w"] = SceneFin(it.w), ["gang"] = it.gang,
                     },
                     "vroom:infra", "net:" + (it.net >= 0 && it.net < SceneNets.Length ? SceneNets[it.net] : it.net.ToString()), "kind:" + it.kind));
+            }
+
+            var finRooms = p.finRooms ?? new List<RoomFinish>();
+            for (int i = 0; i < finRooms.Count; i++)
+            {
+                var r = finRooms[i];
+                objects.Add(SceneObject("finish-room-" + i, "finish", "MARKER", SceneRoot, SceneAt(r.x, 0, r.z), SceneYaw(0),
+                    new JObject { ["part"] = "finroom", ["index"] = i, ["x"] = SceneFin(r.x), ["z"] = SceneFin(r.z), ["floor"] = r.floor ?? "", ["wall"] = r.wall ?? "", ["ceiling"] = r.ceiling ?? "", ["turn"] = r.turn }, "vroom:finish"));
+            }
+
+            var finWalls = p.finWalls ?? new List<WallFinish>();
+            for (int i = 0; i < finWalls.Count; i++)
+            {
+                var w = finWalls[i];
+                objects.Add(SceneObject("finish-wall-" + i, "finish", "MARKER", SceneRoot, SceneAt(w.x, 0, w.z), SceneYaw(0),
+                    new JObject { ["part"] = "finwall", ["index"] = i, ["x"] = SceneFin(w.x), ["z"] = SceneFin(w.z), ["nx"] = SceneFin(w.nx), ["nz"] = SceneFin(w.nz), ["id"] = w.id ?? "" }, "vroom:finish"));
             }
 
             return new JObject
@@ -212,6 +230,9 @@ namespace VRoom
                 ox = SceneNum(root.vroom["ox"]), oz = SceneNum(root.vroom["oz"]), h0 = SceneNum(root.vroom["h0"]),
                 infraMode = (int)SceneNum(root.vroom["infraMode"]),
                 coachSeen = SceneFlag(root.vroom["coachSeen"]),
+                infraSig = (string)root.vroom["infraSig"] ?? "", infraManual = SceneFlag(root.vroom["infraManual"]),
+                finFloor = (string)root.vroom["finFloor"] ?? "", finWall = (string)root.vroom["finWall"] ?? "", finCeiling = (string)root.vroom["finCeiling"] ?? "",
+                finTurn = root.vroom["finTurn"] == null ? 1 : (int)SceneNum(root.vroom["finTurn"]),
             };
 
             var openings = new Dictionary<string, List<Opening>>();
@@ -249,7 +270,19 @@ namespace VRoom
             foreach (var x in parts.Where(x => (string)x.vroom["part"] == "infra").OrderBy(x => SceneNum(x.vroom["id"])))
             {
                 var v = x.vroom;
-                project.infra.Add(new InfraItem { id = (int)SceneNum(v["id"]), net = (int)SceneNum(v["net"]), kind = (string)v["kind"], x = SceneNum(v["x"]), z = SceneNum(v["z"]), h = SceneNum(v["h"]), nx = SceneNum(v["nx"]), nz = SceneNum(v["nz"]), w = SceneNum(v["w"]) });
+                project.infra.Add(new InfraItem { id = (int)SceneNum(v["id"]), net = (int)SceneNum(v["net"]), kind = (string)v["kind"], x = SceneNum(v["x"]), z = SceneNum(v["z"]), h = SceneNum(v["h"]), nx = SceneNum(v["nx"]), nz = SceneNum(v["nz"]), w = SceneNum(v["w"]), gang = (int)SceneNum(v["gang"]) });
+            }
+
+            foreach (var x in parts.Where(x => (string)x.vroom["part"] == "finroom").OrderBy(x => Index(x.vroom)))
+            {
+                var v = x.vroom;
+                project.finRooms.Add(new RoomFinish { x = SceneNum(v["x"]), z = SceneNum(v["z"]), floor = (string)v["floor"] ?? "", wall = (string)v["wall"] ?? "", ceiling = (string)v["ceiling"] ?? "", turn = (int)SceneNum(v["turn"]) });
+            }
+
+            foreach (var x in parts.Where(x => (string)x.vroom["part"] == "finwall").OrderBy(x => Index(x.vroom)))
+            {
+                var v = x.vroom;
+                project.finWalls.Add(new WallFinish { x = SceneNum(v["x"]), z = SceneNum(v["z"]), nx = SceneNum(v["nx"]), nz = SceneNum(v["nz"]), id = (string)v["id"] ?? "" });
             }
 
             return project;

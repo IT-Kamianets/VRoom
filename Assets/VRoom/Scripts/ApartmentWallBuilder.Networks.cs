@@ -59,6 +59,7 @@ namespace VRoom
         void DestroyNetworks()
         {
             if (_networksRoot != null) Destroy(_networksRoot);
+            _runRenderers.Clear();
             _networksRoot = null;
             for (int i = 0; i < _networkGroups.Length; i++) _networkGroups[i] = null;
         }
@@ -77,7 +78,7 @@ namespace VRoom
         void ApplyNetworks()
         {
             // _infraMode: 0 = the ready layout of the 3A plan (when the plan matches it), 1 = laid out automatically, 2 = none
-            bool show = LayerView == 1 && (_infraMode == 1 ? _gState != null : _infraMode == 0 && PlanMatchesNetworks());
+            bool show = (LayerView == 1 || _wallPoints) && (_infraMode == 1 ? _gState != null : _infraMode == 0 && PlanMatchesNetworks());
             if (!show)
             {
                 if (_networksRoot != null) _networksRoot.SetActive(false);
@@ -94,6 +95,7 @@ namespace VRoom
             ApplyNetworkTheme();
             _networksRoot.SetActive(true);
             for (int i = 0; i < _networkGroups.Length; i++) _networkGroups[i].SetActive(_utilities[i]);
+            foreach (var run in _runRenderers) if (run != null) run.enabled = LayerView == 1;   // on the walls page only the places are shown, not the cables and pipes
         }
 
         void BuildNetworks()
@@ -166,7 +168,7 @@ namespace VRoom
             // ---- heating (radiators and pipes) and ventilation (ducts and grilles)
             const int H = 2;
             float[][] radiators = { new[] { 2.5f, 0.18f }, new[] { 3.0f, 7.9f }, new[] { 7.8f, 7.9f }, new[] { 11.2f, 7.9f }, new[] { 6.8f, 3.9f } };
-            foreach (var r in radiators) Box(H, P(r[0], 0.4f, r[1]), new Vector3(1.0f, 0.5f, 0.1f));
+            foreach (var r in radiators) Radiator(P(r[0], 0.4f, r[1]), new Vector2(0f, r[1] > 4.5f ? -1f : 1f), Vector2.right, 1.0f);
             Line(H, 0.04f, P(2.5f, 0.15f, 0.18f), P(5.0f, 0.15f, 0.18f), P(5.0f, 0.15f, 3.9f), P(6.8f, 0.15f, 3.9f));
             Line(H, 0.04f, P(6.8f, 0.15f, 3.9f), P(6.8f, 0.15f, 4.3f), P(5.9f, 0.15f, 4.3f), P(5.9f, 0.15f, 7.9f), P(3.0f, 0.15f, 7.9f));
             Line(H, 0.04f, P(5.9f, 0.15f, 7.9f), P(7.8f, 0.15f, 7.9f), P(9.0f, 0.15f, 7.9f), P(9.0f, 0.15f, 7.0f), P(11.2f, 0.15f, 7.0f), P(11.2f, 0.15f, 7.9f));
@@ -211,6 +213,21 @@ namespace VRoom
         }
 
         readonly List<Renderer> _hotRenderers = new List<Renderer>();
+        readonly List<Renderer> _runRenderers = new List<Renderer>();
+        bool _wallPoints;
+
+        bool _wallEdit;
+
+        /// <summary>On the walls and furniture pages the points where lamps, sockets, radiators, fixtures... are fixed are drawn (without the lines); on the walls page sockets can also be moved.</summary>
+        public void SetWallPoints(bool show, bool edit)
+        {
+            if (_wallPoints == show && _wallEdit == edit) return;
+            _wallPoints = show;
+            _wallEdit = show && edit;
+            if (!_wallEdit) { _infraSel = -1; _infraVariantOpen = false; }
+            ApplyNetworks();
+            Version++;
+        }
         Material _hotMaterial;
 
         Material HotMaterial(Color color)
@@ -246,6 +263,7 @@ namespace VRoom
                 var renderer = go.GetComponent<Renderer>();
                 renderer.sharedMaterial = _networkMaterials[network];
                 if (isHot) _hotRenderers.Add(renderer);
+                _runRenderers.Add(renderer);
             }
         }
 

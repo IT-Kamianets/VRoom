@@ -12,6 +12,17 @@ namespace VRoom
     public partial class ApartmentWallBuilder
     {
         int _infraEditNet = -1;      // the section being edited, -1 = none
+        bool _infraVariantOpen;      // the list of socket looks (single, double, triple ...) is open
+
+        static readonly string[] GangNames = { "одинарна", "подвійна", "потрійна", "четверна", "п'ятірна" };
+
+        // the section whose pieces the mouse can touch now: the chosen one on the infrastructure page, the electrical one on the walls page
+        int InfEditNet() => LayerView == 1 ? _infraEditNet : _wallEdit ? 0 : -1;
+
+        static bool InfOnWalls(InfraItem it) => it.kind == "socket" || it.kind == "switch" || it.kind == "lamp";
+        static Rect InfVariantButton(Vector2 g, float s) => new Rect(g.x + 22f * s, g.y - 46f * s, 190f * s, 30f * s);
+        static Rect InfVariantOption(Vector2 g, float s, int k) => new Rect(g.x + 22f * s + (k - 1) * 38f * s, g.y - 12f * s, 34f * s, 30f * s);
+        GUIStyle _infraVarStyle;
         int _infraSel = -1;          // id of the selected piece
         string _infraAdding;         // the kind of a piece that the next click puts on the plan
         bool _infraDrag;
@@ -33,11 +44,12 @@ namespace VRoom
         public void InfraRevert() => InfRevert();
         GUIStyle _infraTitleStyle, _infraTextStyle, _infraBtnStyle;
 
-        static InfraItem InfClone(InfraItem a) => new InfraItem { id = a.id, net = a.net, kind = a.kind, x = a.x, z = a.z, h = a.h, nx = a.nx, nz = a.nz, w = a.w };
+        static InfraItem InfClone(InfraItem a) => new InfraItem { id = a.id, net = a.net, kind = a.kind, x = a.x, z = a.z, h = a.h, nx = a.nx, nz = a.nz, w = a.w, gang = a.gang };
 
         // after a change: if the piece breaks a rule, the warning appears in the middle of the screen
         void InfAfterChange()
         {
+            _infraManual = true;
             var it = InfSelected();
             var texts = new List<string>();
             foreach (var w in _infraWarn) if (it != null && w.item == it.id) texts.Add(w.text.Replace("ПОПЕРЕДЖЕННЯ. ", ""));
@@ -48,8 +60,20 @@ namespace VRoom
             Version++;
         }
 
+        System.Action _pendingRevert;   // what "Повернути як було" does when the notice is about furniture, not about a piece of the networks
+
         void InfRevert()
         {
+            if (_pendingRevert != null)
+            {
+                var action = _pendingRevert;
+                _pendingRevert = null;
+                _infraPending = null;
+                _infraBackup = null;
+                action();
+                return;
+            }
+
             if (_infraBackup != null)
             {
                 if (_infraBackupNew) _infra.RemoveAll(i => i.id == _infraBackup.id);
@@ -66,6 +90,7 @@ namespace VRoom
         void InfKeep()
         {
             _infraBackup = null;
+            _pendingRevert = null;
             _infraPending = null;
             Version++;
         }
@@ -133,6 +158,7 @@ namespace VRoom
             var it = InfSelected();
             if (it == null) return;
             PushUndo();
+            _infraManual = true;
             _infra.Remove(it);
             _infraSel = -1;
             RefreshInfra(false);
@@ -208,13 +234,16 @@ namespace VRoom
                             foreach (var w in water) if (Vector2.Distance(p, InfP(w)) < 0.6f) { Warn(it, "Розетку в санвузлі розташовано ближче ніж 0,6 м до водопровідної точки («" + InfDef(w.kind).label + "»)."); break; }
                         }
 
-                        if (InfDDoor(p) < 0.3f) Warn(it, "Розетку в приміщенні " + room + " розташовано ближче ніж 0,3 м до дверного отвору.");
+                        if (InfDDoor(p) < 0.3f || InfLeafZone(p)) Warn(it, "Розетку в приміщенні " + room + " розташовано в дверному отворі, ближче ніж 0,3 м до нього або там, де відкривається полотно дверей.");
                         foreach (var g in gas) if (Vector2.Distance(p, InfP(g)) < 0.5f) { Warn(it, "Розетку в приміщенні " + room + " розташовано ближче ніж 0,5 м до газового обладнання. Мінімальна відстань за ДБН — 0,5 м."); break; }
                         break;
                     case "switch":
                         if (it.h < 0.8f || it.h > 1.1f) Warn(it, "Вимикач у приміщенні " + room + " встановлено на висоті " + InfMetres(it.h) + ". Звичайна висота вимикачів — 0,8–1,1 м від підлоги.");
                         if (rk == RoomKind.Bath) Warn(it, "Вимикач розміщено всередині санвузла. Вимикачі для вологих приміщень слід виносити за його межі.");
                         if (InfDDoor(p) > 1.2f) Warn(it, "Вимикач у приміщенні " + room + " розташовано далеко від дверей (" + InfMetres(InfDDoor(p)) + "). Його слід встановлювати біля дверного отвору.");
+                        break;
+                    case "lamp":
+                        if (InfDDoor(p) < 0.4f) Warn(it, "Світильник у приміщенні " + room + " розташовано ближче ніж 0,4 м до дверного отвору. Світильники слід розміщувати в межах приміщення, не над дверима.");
                         break;
                     case "panel":
                         if (it.h < 1.4f || it.h > 1.8f) Warn(it, "Електрощит встановлено на висоті " + InfMetres(it.h) + ". Рекомендована висота — 1,4–1,8 м від підлоги.");
@@ -266,6 +295,47 @@ namespace VRoom
                 for (int r = 0; r < _iKind.Length; r++) if (_iKind[r] == RoomKind.Kitchen) kitchen = true;
                 if (kitchen && !_infra.Exists(i => i.kind == kw.Item1)) _infraWarn.Add((-1, 3, "ПОПЕРЕДЖЕННЯ. На кухні немає газового обладнання (" + kw.Item2 + ")."));
             }
+        }
+
+        // ---------------------------------------------------------------- furniture that covers a socket, a switch or another point on the wall
+
+        static bool InfCoverable(InfraItem it) =>
+            it.kind == "socket" || it.kind == "switch" || it.kind == "lvpoint" || it.kind == "panel" || it.kind == "board" || it.kind == "radiator";
+
+        /// <summary>After a piece of furniture is put down: if it stands in front of a socket, a switch or another point of the wall, a notice
+        /// appears and the person decides: keep it so, or take the move back.</summary>
+        void FurnitureObstruction(GameObject piece)
+        {
+            if (_infraMode != 1 || piece == null || !_info.ContainsKey(piece) || _infraPending != null) return;
+            PrepareInfra();
+            bool any = false;
+            var bounds = new Bounds();
+            foreach (var r in piece.GetComponentsInChildren<Renderer>())
+            {
+                if (!any) { bounds = r.bounds; any = true; }
+                else bounds.Encapsulate(r.bounds);
+            }
+
+            if (!any) return;
+            InfraItem found = null;
+            foreach (var it in _infra)
+            {
+                if (!InfCoverable(it)) continue;
+                var spot = InfP(it);
+                if (InfWallFace(spot, out var onWall, out _)) spot = onWall;
+                bool covered = spot.x >= bounds.min.x - 0.05f && spot.x <= bounds.max.x + 0.05f && spot.y >= bounds.min.z - 0.05f && spot.y <= bounds.max.z + 0.05f
+                               && it.h >= bounds.min.y - 0.05f && it.h <= bounds.max.y + 0.05f;
+                if (covered) { found = it; break; }
+            }
+
+            if (found == null) return;
+            string title = _info[piece].Title;
+            string what = found.kind == "socket" ? "розетку" : found.kind == "switch" ? "вимикач" : found.kind == "radiator" ? "радіатор" : found.kind == "lvpoint" ? "точку інтернету чи ТБ" : "щиток";
+            _infraPending = "Перешкода. «" + title + "» закриває " + what + " в приміщенні «" + InfName(InfRoomOf(found)) + "» (висота " + InfMetres(found.h) + "). До неї буде неможливо дістатися.";
+            _infraPendingHint = "Якщо вам так підходить, залиште як є. Або поверніть меблі як було й посуньте їх убік чи пересуньте розетку на сторінці «Стіни».";
+            _infraPendingNet = found.net;
+            _pendingRevert = UndoAction;
+            Version++;
         }
 
         // ---------------------------------------------------------------- mouse: pick, drag, place (2D plan and 3D view)
@@ -327,9 +397,82 @@ namespace VRoom
             it.nz = bs.n.y;
         }
 
+        // ---------------------------------------------------------------- moving a socket or a switch over the wall like a piece of furniture
+
+        float _infraBlockUntil;
+        string _infraBlockText = "";
+
+        // Is the place of a wall fitting (a point on the wall surface, a height) taken by a door or a window? Then it cannot stand there.
+        bool InfBlocked(Vector2 onWall, float h, out string why)
+        {
+            why = "";
+            if (_iDoors == null) return false;
+            foreach (var d in _iDoors)
+            {
+                float len = Vector2.Distance(d.a, d.b);
+                float along = Vector2.Dot(onWall - d.a, d.dir);
+                float across = Mathf.Abs(Vector2.Dot(onWall - d.a, d.n));
+                if (along < -0.12f || along > len + 0.12f || across > thickness * 0.5f + 0.2f) continue;
+                if (d.window)
+                {
+                    if (h > d.sill - 0.12f && h < d.sill + d.height + 0.12f) { why = "Тут вікно: розетку чи вимикач не можна ставити на вікно."; return true; }
+                }
+                else if (h < d.height + 0.1f) { why = "Тут дверний прохід: розетку чи вимикач не можна ставити в проході дверей."; return true; }
+            }
+
+            return false;
+        }
+
+        // The piece follows the mouse on the plane of its wall: sideways along the wall and up and down. It sticks to the walls; a window or a
+        // door way is closed to it (it stays where it was), a low height is allowed and the warning follows when the mouse is released.
+        void InfDragOnWall(Camera cam, Vector2 mouse, InfraItem it)
+        {
+            PrepareInfra();
+            Vector2 target;
+            float height = it.h;
+            var n3 = new Vector3(it.nx, 0f, it.nz);
+            bool onPlane = false;
+            var hit = Vector3.zero;
+            if (!_plan2D && n3.sqrMagnitude > 1e-6f)
+            {
+                n3.Normalize();
+                InfWallFace(InfP(it), out var faceNow, out _);
+                var origin = new Vector3(faceNow.x, 0f, faceNow.y);
+                var ray = cam.ScreenPointToRay(new Vector3(mouse.x, Screen.height - mouse.y, 0f));
+                float denom = Vector3.Dot(ray.direction, n3);
+                if (Mathf.Abs(denom) > 1e-4f)
+                {
+                    float t = Vector3.Dot(origin - ray.origin, n3) / denom;
+                    if (t > 0f) { hit = ray.origin + ray.direction * t; onPlane = true; }
+                }
+            }
+
+            if (onPlane)
+            {
+                target = new Vector2(hit.x, hit.z);
+                height = Mathf.Clamp(Mathf.Round(hit.y * 20f) / 20f, 0.05f, 2.4f);
+            }
+            else target = InfMouseWorld(cam, mouse, it.h);
+
+            var trial = InfClone(it);
+            InfSnap(trial, target);
+            var spot = new Vector2(trial.x, trial.z);
+            if (!InfWallFace(spot, out var onWall, out _)) onWall = spot;
+            if (InfBlocked(onWall, height, out var why))
+            {
+                _infraBlockUntil = Time.unscaledTime + 1.5f;
+                _infraBlockText = why;
+                return;
+            }
+
+            it.x = trial.x; it.z = trial.z; it.nx = trial.nx; it.nz = trial.nz; it.h = height;
+        }
+
         void InfraGUI()
         {
-            if (_infraEditNet < 0 || _infraMode != 1 || LayerView != 1) return;
+            int en = InfEditNet();
+            if (en < 0 || _infraMode != 1) return;
+            bool walls = LayerView != 1;   // the walls page: only the sockets, switches and lamps can be moved, and a socket can change its look
             var cam = Camera.main;
             if (cam == null) return;
             var e = Event.current;
@@ -374,6 +517,28 @@ namespace VRoom
 
             if (e.type == EventType.MouseDown && e.button == 0 && !overUi)
             {
+                if (walls)
+                {
+                    var chosen = InfSelected();
+                    if (chosen != null && (chosen.kind == "socket" || chosen.kind == "switch") && InfScreen(cam, chosen, out var sg))
+                    {
+                        if (chosen.kind == "socket" && InfVariantButton(sg, s).Contains(e.mousePosition)) { _infraVariantOpen = !_infraVariantOpen; Version++; e.Use(); return; }
+                        if (_infraVariantOpen)
+                        {
+                            for (int k = 1; k <= 5; k++)
+                            {
+                                if (!InfVariantOption(sg, s, k).Contains(e.mousePosition)) continue;
+                                PushUndo();
+                                chosen.gang = k;
+                                _infraVariantOpen = false;
+                                RefreshInfra(false);
+                                e.Use();
+                                return;
+                            }
+                        }
+                    }
+                }
+
                 if (_infraAdding != null)
                 {
                     var def = InfDef(_infraAdding);
@@ -395,13 +560,14 @@ namespace VRoom
                 float best = 18f * s;
                 foreach (var it in _infra)
                 {
-                    if (it.net != _infraEditNet || !InfScreen(cam, it, out var g)) continue;
+                    if (it.net != en || (walls && !InfOnWalls(it)) || !InfScreen(cam, it, out var g)) continue;
                     float d = Vector2.Distance(g, e.mousePosition);
                     if (d < best) { best = d; hit = it; }
                 }
 
                 if (hit != null)
                 {
+                    if (_infraSel != hit.id) _infraVariantOpen = false;
                     _infraSel = hit.id;
                     _infraBackup = InfClone(hit);
                     _infraSnap = Take();
@@ -413,6 +579,7 @@ namespace VRoom
                 else if (_infraSel >= 0)
                 {
                     _infraSel = -1;
+                    _infraVariantOpen = false;
                     Version++;
                 }
             }
@@ -421,7 +588,8 @@ namespace VRoom
                 var it = InfSelected();
                 if (it != null)
                 {
-                    InfSnap(it, InfMouseWorld(cam, e.mousePosition, it.h));
+                    if (walls && it.kind != "lamp") InfDragOnWall(cam, e.mousePosition, it);
+                    else InfSnap(it, InfMouseWorld(cam, e.mousePosition, it.h));
                     if (Time.unscaledTime >= _infraRebuildAt)
                     {
                         _infraRebuildAt = Time.unscaledTime + 0.08f;
@@ -437,7 +605,7 @@ namespace VRoom
             {
                 _infraDrag = false;
                 var moved = InfSelected();
-                bool changed = moved != null && _infraBackup != null && (Mathf.Abs(moved.x - _infraBackup.x) > 1e-4f || Mathf.Abs(moved.z - _infraBackup.z) > 1e-4f);
+                bool changed = moved != null && _infraBackup != null && (Mathf.Abs(moved.x - _infraBackup.x) > 1e-4f || Mathf.Abs(moved.z - _infraBackup.z) > 1e-4f || Mathf.Abs(moved.h - _infraBackup.h) > 1e-4f);
                 if (changed) PushSnapshot(_infraSnap);
                 else _infraBackup = null;
                 _infraSnap = null;
@@ -484,20 +652,67 @@ namespace VRoom
         {
             if (_infraLabel == null) _infraLabel = new GUIStyle(GUI.skin.label) { fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, normal = { textColor = Color.white } };
             var saved = GUI.color;
+            int en = InfEditNet();
+            bool walls = LayerView != 1;
             var warned = new HashSet<int>();
             foreach (var w in _infraWarn) if (w.item >= 0) warned.Add(w.item);
 
             foreach (var it in _infra)
             {
-                if (it.net != _infraEditNet || !InfScreen(cam, it, out var g)) continue;
+                if (it.net != en || (walls && !InfOnWalls(it)) || !InfScreen(cam, it, out var g)) continue;
                 bool sel = it.id == _infraSel;
                 float size = (sel ? 20f : 14f) * s;
                 var color = UtilityColor(it.net);
-                GUI.color = sel ? new Color(0.58f, 0.40f, 0.96f) : warned.Contains(it.id) ? new Color(0.9f, 0.15f, 0.15f) : Color.white;
-                GUI.DrawTexture(new Rect(g.x - size * 0.5f - 3f, g.y - size * 0.5f - 3f, size + 6f, size + 6f), Texture2D.whiteTexture);
-                GUI.color = color;
-                GUI.DrawTexture(new Rect(g.x - size * 0.5f, g.y - size * 0.5f, size, size), Texture2D.whiteTexture);
-                if (sel)
+                if (walls)
+                {
+                    // the socket itself stays as it looks: only a thin frame shows on the one under the mouse or chosen
+                    bool hover = Vector2.Distance(g, Event.current.mousePosition) < 16f * s;
+                    if (sel || hover)
+                    {
+                        float f = (sel ? 24f : 20f) * s, t = 2f;
+                        var frame = new Rect(g.x - f * 0.5f, g.y - f * 0.5f, f, f);
+                        GUI.color = sel ? new Color(0.58f, 0.40f, 0.96f) : new Color(1f, 1f, 1f, 0.85f);
+                        GUI.DrawTexture(new Rect(frame.x, frame.y, f, t), Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(frame.x, frame.yMax - t, f, t), Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(frame.x, frame.y, t, f), Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(frame.xMax - t, frame.y, t, f), Texture2D.whiteTexture);
+                    }
+                }
+                else
+                {
+                    GUI.color = sel ? new Color(0.58f, 0.40f, 0.96f) : warned.Contains(it.id) ? new Color(0.9f, 0.15f, 0.15f) : Color.white;
+                    GUI.DrawTexture(new Rect(g.x - size * 0.5f - 3f, g.y - size * 0.5f - 3f, size + 6f, size + 6f), Texture2D.whiteTexture);
+                    GUI.color = color;
+                    GUI.DrawTexture(new Rect(g.x - size * 0.5f, g.y - size * 0.5f, size, size), Texture2D.whiteTexture);
+                }
+
+                if (sel && walls && (it.kind == "socket" || it.kind == "switch"))
+                {
+                    if (_infraVarStyle == null) _infraVarStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+                    _infraVarStyle.fontSize = Mathf.RoundToInt(15f * s);
+                    var button = InfVariantButton(g, s);
+                    GUI.color = new Color(0.58f, 0.40f, 0.96f);
+                    if (it.kind == "socket") GUI.DrawTexture(button, Texture2D.whiteTexture);
+                    GUI.color = Color.white;
+                    if (it.kind == "socket") GUI.Label(button, "Вигляд: " + GangNames[Mathf.Clamp(it.gang, 1, 5) - 1] + (_infraVariantOpen ? " ▴" : " ▾"), _infraVarStyle);
+                    var hr = new Rect(g.x - 22f * s - 70f * s, g.y - 13f * s, 70f * s, 26f * s);   // the height from the floor, right by the piece
+                    GUI.color = new Color(0.05f, 0.07f, 0.13f, 0.92f);
+                    GUI.DrawTexture(hr, Texture2D.whiteTexture);
+                    GUI.color = Color.white;
+                    GUI.Label(hr, InfMetres(it.h), _infraVarStyle);
+                    if (it.kind == "socket" && _infraVariantOpen)
+                    {
+                        for (int k = 1; k <= 5; k++)
+                        {
+                            var option = InfVariantOption(g, s, k);
+                            GUI.color = k == Mathf.Max(1, it.gang) ? new Color(0.58f, 0.40f, 0.96f) : new Color(0.05f, 0.07f, 0.13f, 0.92f);
+                            GUI.DrawTexture(option, Texture2D.whiteTexture);
+                            GUI.color = Color.white;
+                            GUI.Label(option, k.ToString(), _infraVarStyle);
+                        }
+                    }
+                }
+                else if (sel)
                 {
                     string text = InfDef(it.kind).label + ", " + InfMetres(it.h);
                     var r = new Rect(g.x + size, g.y - 14f * s, 12f * s * text.Length * 0.62f + 16f, 28f * s);
@@ -506,6 +721,16 @@ namespace VRoom
                     GUI.color = Color.white;
                     GUI.Label(new Rect(r.x + 8f, r.y, r.width, r.height), text, _infraLabel);
                 }
+            }
+
+            if (Time.unscaledTime < _infraBlockUntil && _infraDrag)
+            {
+                var mp = Event.current.mousePosition;
+                var box = new Rect(mp.x + 18f * s, mp.y + 14f * s, Mathf.Min(520f * s, _infraBlockText.Length * 8.6f * s + 24f), 30f * s);
+                GUI.color = new Color(0.78f, 0.12f, 0.12f, 0.95f);
+                GUI.DrawTexture(box, Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(box.x + 8f, box.y, box.width, box.height), _infraBlockText, _infraLabel);
             }
 
             GUI.color = saved;

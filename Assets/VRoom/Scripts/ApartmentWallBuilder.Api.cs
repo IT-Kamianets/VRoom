@@ -54,6 +54,7 @@ namespace VRoom
 
         public bool Ready => _cur >= 0 && _cur < _projects.Count;
         public string ProjectName => Ready ? _projects[_cur].name : "";
+        public string ProjectId => Ready ? (_projects[_cur].id ?? "") : "";
         public int ProjectCount => _projects.Count;
         public int CurrentProject => _cur;
         public string ProjectNameAt(int i) => _projects[i].name;

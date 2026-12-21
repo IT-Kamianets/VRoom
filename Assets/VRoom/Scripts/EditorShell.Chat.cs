@@ -23,6 +23,8 @@ namespace VRoom
         class ChatMsg
         {
             public bool user;
+            public string id = "";
+            public long createdAt;
             public string text = "";
             public readonly List<string> tools = new List<string>();
             public TMP_Text textView, toolsView;
@@ -478,8 +480,11 @@ namespace VRoom
                 _chatMsgs.Clear();
                 _chatSession = PlayerPrefs.GetString("VRoomChatSession." + _chatProject, "");
                 _chatApproval = null;
+                _chatCloudSignature = "";
+                _chatCloudAt = -100f;
             }
 
+            ChatCloudLoad();
             Text(_leftBody, "Напишіть, що зробити з меблями у цій квартирі.", 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 28f);
 
             // the conversation: a scrolling list that takes the free height
@@ -770,8 +775,9 @@ namespace VRoom
         void ChatSend(string text)
         {
             if (_chatBusy || string.IsNullOrWhiteSpace(text) || !_b.Ready) return;
-            var question = new ChatMsg { user = true, text = text };
-            var reply = new ChatMsg();
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var question = new ChatMsg { user = true, text = text, id = "v" + Guid.NewGuid().ToString("N").Substring(0, 12), createdAt = now };
+            var reply = new ChatMsg { id = "v" + Guid.NewGuid().ToString("N").Substring(0, 12), createdAt = now + 1 };
             _chatMsgs.Add(question);
             _chatMsgs.Add(reply);
             if (_chatContent != null)
@@ -789,15 +795,15 @@ namespace VRoom
 
         string ChatToken()
         {
-            if (!string.IsNullOrEmpty(_chatToken)) return _chatToken;   // Unity may hand a field an empty string instead of null
+            // read every time: the agent may have been restarted with another token since the last message
             string env = Environment.GetEnvironmentVariable("OPEN_UNITY_TOKEN");
-            if (!string.IsNullOrWhiteSpace(env)) return _chatToken = env.Trim();
+            if (!string.IsNullOrWhiteSpace(env)) return env.Trim();
             string saved = (string)AgentConfig()?["env"]?["OPEN_UNITY_TOKEN"];   // the token the agent was started with
-            if (!string.IsNullOrWhiteSpace(saved)) return _chatToken = saved.Trim();
+            if (!string.IsNullOrWhiteSpace(saved)) return saved.Trim();
             try
             {
                 string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".open-unity", "token");
-                if (File.Exists(path)) return _chatToken = File.ReadAllText(path).Trim();
+                if (File.Exists(path)) return File.ReadAllText(path).Trim();
             }
             catch { /* no token: the agent will refuse and the chat says so */ }
 
@@ -866,6 +872,110 @@ namespace VRoom
             _chatBusy = false;
             _chatApproval = null;
             _chatDirty = true;
+            int at = _chatMsgs.IndexOf(reply);
+            if (at > 0) ChatCloudSave(_chatMsgs[at - 1], reply);
+        }
+
+        // ---------------------------------------------------------------- the same conversation on the site and on the phone
+
+        string _chatCloudId, _chatCloudFor, _chatCloudSignature = "";
+        bool _chatCloudBusy;
+        int _chatCloudSaving;
+        float _chatCloudAt = -100f;
+
+        static JArray ChatBlocks(ChatMsg m)
+        {
+            var blocks = new JArray();
+            for (int i = 0; i < m.tools.Count; i++)
+                blocks.Add(new JObject { ["kind"] = "tool", ["id"] = m.id + "t" + i, ["tool"] = m.tools[i], ["target"] = "", ["status"] = "done", ["lines"] = new JArray() });
+            if (m.user || m.text.Length > 0) blocks.Add(new JObject { ["kind"] = "text", ["text"] = m.text });
+            return blocks;
+        }
+
+        static ChatMsg ChatFromCloud(JObject data)
+        {
+            var m = new ChatMsg { user = (string)data["role"] == "user", id = (string)data["id"] ?? "", createdAt = data["createdAt"] != null && data["createdAt"].Type == JTokenType.Integer ? (long)data["createdAt"] : 0 };
+            var text = new StringBuilder();
+            foreach (var block in (data["blocks"] as JArray) ?? new JArray())
+            {
+                if ((string)block["kind"] == "tool")
+                {
+                    string target = (string)block["target"];
+                    m.tools.Add((string)block["tool"] + (string.IsNullOrEmpty(target) ? "" : "(" + target + ")"));
+                }
+                else text.Append((string)block["text"]);
+            }
+
+            m.text = text.ToString();
+            return m;
+        }
+
+        // both messages of a turn are stored when the reply is over
+        async void ChatCloudSave(ChatMsg question, ChatMsg reply)
+        {
+            if (!VroomCloud.Ready || _b == null || !_b.Ready) return;
+            string vroomId = _b.ProjectId;
+            _chatCloudSaving++;
+            try
+            {
+                if (string.IsNullOrEmpty(_chatCloudId) || _chatCloudFor != vroomId)
+                {
+                    _chatCloudId = await VroomCloud.ChatProjectIdAsync(vroomId);
+                    _chatCloudFor = vroomId;
+                }
+
+                if (string.IsNullOrEmpty(_chatCloudId)) return;   // this apartment has no project on the OpenUnity site (yet)
+                await VroomCloud.ChatSaveAsync(_chatCloudId, question.id, "user", ChatBlocks(question), question.createdAt);
+                await VroomCloud.ChatSaveAsync(_chatCloudId, reply.id, "assistant", ChatBlocks(reply), reply.createdAt);
+                _chatCloudSignature = _chatMsgs.Count + ":" + reply.id;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("VRoom chat: the conversation was not saved to the account: " + e.Message);
+            }
+            finally
+            {
+                _chatCloudSaving--;
+            }
+        }
+
+        // opens the page: shows what was written here, on the site or on the phone before
+        async void ChatCloudLoad()
+        {
+            if (_chatCloudBusy || _chatBusy || _chatCloudSaving > 0 || !VroomCloud.Ready || _b == null || !_b.Ready) return;
+            if (Time.unscaledTime - _chatCloudAt < 4f) return;
+            _chatCloudAt = Time.unscaledTime;
+            string vroomId = _b.ProjectId, project = _b.ProjectName;
+            if (string.IsNullOrEmpty(vroomId)) return;
+            _chatCloudBusy = true;
+            try
+            {
+                if (string.IsNullOrEmpty(_chatCloudId) || _chatCloudFor != vroomId)
+                {
+                    _chatCloudId = await VroomCloud.ChatProjectIdAsync(vroomId);
+                    _chatCloudFor = vroomId;
+                }
+
+                if (string.IsNullOrEmpty(_chatCloudId)) return;
+                var docs = await VroomCloud.ChatLoadAsync(_chatCloudId);
+                if (this == null || _chatBusy || _chatCloudSaving > 0 || _chatProject != project) return;
+                var loaded = new List<ChatMsg>();
+                foreach (var doc in docs) loaded.Add(ChatFromCloud(doc));
+                string signature = loaded.Count + ":" + (loaded.Count > 0 ? loaded[loaded.Count - 1].id : "");
+                if (signature == _chatCloudSignature) return;
+                _chatCloudSignature = signature;
+                _chatMsgs.Clear();
+                _chatMsgs.AddRange(loaded);
+                if (_page == Page.Chat) BuildLeft();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("VRoom chat: the saved conversation was not loaded: " + e.Message);
+            }
+            finally
+            {
+                _chatCloudBusy = false;
+            }
         }
 
         bool _chatStopped;

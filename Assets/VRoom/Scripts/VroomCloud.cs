@@ -155,6 +155,69 @@ namespace VRoom
             }
         }
 
+        // ---------------------------------------------------------------- the chat of a project
+        // The conversation lives with the OpenUnity project (openunity_projects/{id}/messages), the same place the OpenUnity site
+        // and the phone read, so a question asked in VRoom shows up there and the other way round.
+
+        const string ChatProjects = "openunity_projects";
+
+        static JObject FieldEquals(string field, string value) => new JObject
+        {
+            ["fieldFilter"] = new JObject
+            {
+                ["field"] = new JObject { ["fieldPath"] = field },
+                ["op"] = "EQUAL",
+                ["value"] = new JObject { ["stringValue"] = value },
+            },
+        };
+
+        /// <summary>The id of the OpenUnity project linked to this VRoom project (its vroomId), or null when there is none.</summary>
+        public static async Task<string> ChatProjectIdAsync(string vroomId)
+        {
+            var query = new JObject
+            {
+                ["structuredQuery"] = new JObject
+                {
+                    ["from"] = new JArray(new JObject { ["collectionId"] = ChatProjects }),
+                    ["where"] = new JObject { ["compositeFilter"] = new JObject { ["op"] = "AND", ["filters"] = new JArray(FieldEquals("ownerId", Uid), FieldEquals("vroomId", vroomId)) } },
+                    ["limit"] = 1,
+                },
+            };
+
+            var answer = await Send("POST", Root + ":runQuery", query);
+            foreach (var item in (JArray)answer)
+            {
+                if (!(item["document"] is JObject doc)) continue;
+                var name = (string)doc["name"];
+                return name.Substring(name.LastIndexOf('/') + 1);
+            }
+
+            return null;
+        }
+
+        /// <summary>The messages of the project, oldest first. Each has id, role (user or assistant), blocks and createdAt.</summary>
+        public static async Task<List<JObject>> ChatLoadAsync(string chatProjectId)
+        {
+            var answer = await Send("GET", Root + "/" + ChatProjects + "/" + Uri.EscapeDataString(chatProjectId) + "/messages?orderBy=createdAt&pageSize=300");
+            var list = new List<JObject>();
+            foreach (var doc in (answer["documents"] as JArray) ?? new JArray())
+            {
+                var data = FromFields(doc["fields"] as JObject);
+                var name = (string)doc["name"];
+                data["id"] = name.Substring(name.LastIndexOf('/') + 1);
+                list.Add(data);
+            }
+
+            return list;
+        }
+
+        public static async Task ChatSaveAsync(string chatProjectId, string id, string role, JArray blocks, long createdAt)
+        {
+            var data = new JObject { ["role"] = role, ["blocks"] = blocks, ["createdAt"] = createdAt };
+            var url = Root + "/" + ChatProjects + "/" + Uri.EscapeDataString(chatProjectId) + "/messages/" + Uri.EscapeDataString(id);
+            await Send("PATCH", url, new JObject { ["fields"] = ToFields(data) });
+        }
+
         // ---------------------------------------------------------------- JSON <-> Firestore values
 
         static RemoteProject ToProject(JObject doc)

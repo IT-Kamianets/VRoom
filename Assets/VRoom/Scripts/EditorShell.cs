@@ -67,6 +67,7 @@ namespace VRoom
         string _lastMessage = "";
         string _rightSignature = "";
         float _toastUntil;
+        readonly Vector3[] _toastCorners = new Vector3[4];
         DateTime _updated = DateTime.Now;
         int _confirmDelete = -1;
         string _newProjectName = "";
@@ -259,7 +260,8 @@ namespace VRoom
                 {
                     _toast.text = _lastMessage;
                     _toast.color = _b.MessageIsError ? Bad : Good;
-                    _toastUntil = Time.unscaledTime + 6f;
+                    _toastUntil = Time.unscaledTime + ToastSeconds(_lastMessage);
+                    FitToast();
                 }
             }
 
@@ -270,7 +272,15 @@ namespace VRoom
                 // properties panel removed
             }
 
-            _toast.transform.parent.gameObject.SetActive(Time.unscaledTime < _toastUntil);
+            var toastBox = (RectTransform)_toast.transform.parent;
+            toastBox.gameObject.SetActive(Time.unscaledTime < _toastUntil);
+            toastBox.anchoredPosition = new Vector2(SideWidth * 0.5f, toastBox.anchoredPosition.y);   // in the middle of the apartment view, never over the panel
+            if (toastBox.gameObject.activeSelf)
+            {
+                toastBox.GetWorldCorners(_toastCorners);   // the canvas is an overlay: these are screen pixels
+                _b.MessageArea = new Rect(_toastCorners[0].x, Screen.height - _toastCorners[2].y, _toastCorners[2].x - _toastCorners[0].x, _toastCorners[2].y - _toastCorners[0].y);
+            }
+            else _b.MessageArea = Rect.zero;
             if (_undoButton != null) _undoButton.interactable = _b.CanUndo;
             if (_redoButton != null) _redoButton.interactable = _b.CanRedo;
         }
@@ -285,6 +295,7 @@ namespace VRoom
         void OnDestroy()
         {
             VoiceStopSafe();
+            FramePacer.ModelThinking = false;
             if (_b != null) _b.UseShell = false;
         }
 
@@ -708,7 +719,7 @@ namespace VRoom
                 im.raycastTarget = false;
                 var label = b.GetComponentInChildren<TMP_Text>();
                 label.text = RailNames[_tab][i];
-                label.fontSize = 18f;
+                label.fontSize = label.text.Length >= 10 && label.text.IndexOf('-') < 0 ? 16f : 18f;   // a long word has to fit without a break
                 label.alignment = TextAlignmentOptions.Bottom;
                 label.rectTransform.offsetMin = new Vector2(0f, 8f);
                 _railButtons.Add(b);
@@ -1076,8 +1087,8 @@ namespace VRoom
             _toast = Text(box, "", 24f, Good, FontStyles.Normal, TextAlignmentOptions.Center);
             _toast.rectTransform.anchorMin = Vector2.zero;
             _toast.rectTransform.anchorMax = Vector2.one;
-            _toast.rectTransform.offsetMin = new Vector2(20f, 8f);
-            _toast.rectTransform.offsetMax = new Vector2(-20f, -8f);
+            _toast.rectTransform.offsetMin = new Vector2(28f, 14f);
+            _toast.rectTransform.offsetMax = new Vector2(-28f, -14f);
             box.gameObject.SetActive(false);
         }
 
@@ -1085,7 +1096,21 @@ namespace VRoom
         {
             _toast.text = text;
             _toast.color = TextC;
-            _toastUntil = Time.unscaledTime + 4f;
+            _toastUntil = Time.unscaledTime + Mathf.Max(4f, ToastSeconds(text) - 2f);
+            FitToast();
+        }
+
+        // a long text stays long enough to be read
+        static float ToastSeconds(string text) => Mathf.Clamp(3f + text.Length / 16f, 6f, 16f);
+
+        // The box is as high as its text needs and never wider than the apartment view beside the panel; it grows upwards.
+        void FitToast()
+        {
+            var box = (RectTransform)_toast.transform.parent;
+            float width = Mathf.Min(920f, ((RectTransform)Root).rect.width - SideWidth - 48f);
+            float height = Mathf.Max(76f, _toast.GetPreferredValues(_toast.text, width - 56f, 0f).y + 32f);
+            box.offsetMin = new Vector2(-width * 0.5f, BottomH + 24f);
+            box.offsetMax = new Vector2(width * 0.5f, BottomH + 24f + height);
         }
 
         // ---------------------------------------------------------------- navigation: two modes, three pages each
@@ -1404,12 +1429,12 @@ namespace VRoom
             }
             else
             {
-                Text(_leftBody, "Контур замкнено: " + _b.WallCount + " стін, " + _b.Area.ToString("0.0", CultureInfo.InvariantCulture) + " м²", 20f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
+                Text(_leftBody, "Контур замкнено: " + ApartmentWallBuilder.WallsText(_b.WallCount) + ", " + _b.Area.ToString("0.0", CultureInfo.InvariantCulture) + " м²", 20f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
                 Btn(_leftBody, "Прибрати останню стіну", 46f, PanelHi, TextC, () => _b.UiDeleteLast(), 17f);
             }
 
             Tip(Btn(_leftBody, "Готова квартира 3А: все одразу", 56f, AccentDim, Accent, AskReadyFlat, 17f), "Одразу будує приклад квартири (стіни, двері та вікна), щоб побачити, як усе працює. Те, що вже накреслено, буде замінено; повернути можна стрілкою «назад».");
-            if (_b.WallCount > 0) Tip(Btn(_leftBody, "Стерти все", 44f, PanelHi, Bad, () => _b.UiEraseAll(), 17f), "Стирає весь проєкт. Повернути можна стрілкою «назад» угорі.");
+            if (_b.WallCount > 0) Tip(Btn(_leftBody, "Стерти все", 44f, PanelHi, Bad, () => _b.UiEraseAll(), 17f), "Стирає весь проєкт: стіни, меблі, мережі та оздоблення. Повернути можна стрілкою «назад» угорі.");
             StepFooter(0, _b.Closed ? "Далі: внутрішні стіни →" : "Спочатку замкніть контур", () => GoToStep(2), _b.Closed);
         }
 
@@ -1480,7 +1505,7 @@ namespace VRoom
             }
             else
             {
-                Text(_leftBody, "Усі " + total + " стін побудовано!", 26f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 80f);
+                Text(_leftBody, "Усі стіни побудовано: " + total + "!", 26f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 80f);
             }
 
             Btn(_leftBody, "Закінчити навчання", 44f, PanelHi, Muted, () => { _b.StopGuide(); _b.UiSetTool(0); BuildLeft(); }, 16f);
@@ -1669,6 +1694,7 @@ namespace VRoom
 
             if (_catalog == null) return;
 
+            int found = 0;
             foreach (var item in _catalog)
             {
                 if (search.Length > 0
@@ -1677,8 +1703,12 @@ namespace VRoom
 
                 if (_catalogKind.Length > 0 && KindOf(item.Title) != _catalogKind) continue;
                 var captured = item;
+                found++;
                 AddCatalogCard(item.Title, item.ImageUrl, null, () => _b.PlaceModel(captured.Title, captured.PlayUrl));
             }
+
+            if (_catalogStatus != null && _catalog.Count > 0 && !_catalogLoading && _catalogError == null && (search.Length > 0 || _catalogKind.Length > 0))
+                _catalogStatus.text = found == 0 ? "Нічого не знайдено. Спробуйте інше слово або вид «Усі»." : "Знайдено: " + found + " з " + _catalog.Count;
         }
 
         async void LoadThumb(RawImage image, string url)
@@ -1857,7 +1887,7 @@ namespace VRoom
             _bottomName.text = _b.Ready ? _b.ProjectName : "Немає проєкту";
             _bottomSub.text = _b.Ready ? (_b.Closed ? "Контур замкнено" : "Контур ще не замкнено") : "Відкрийте або створіть проєкт";
             _bottomArea.text = _b.Area > 0f ? _b.Area.ToString("0.0", CultureInfo.InvariantCulture) + " м²" : "— м²";
-            _bottomWalls.text = _b.WallCount + " стін · " + _b.InnerCount + " внутр.";
+            _bottomWalls.text = ApartmentWallBuilder.WallsText(_b.WallCount) + " · " + _b.InnerCount + " внутр.";
             _bottomUpdated.text = "Оновлено: " + _updated.ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture);
         }
 

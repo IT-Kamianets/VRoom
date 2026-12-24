@@ -10,18 +10,18 @@ namespace VRoom
     {
         GameObject _warnDialog;
         RectTransform _warnArt;
-        static readonly string[] WarnArt = { "warn_electric", "warn_water", "warn_hvac", "warn_gas", "warn_low" };
-        static readonly string[] WarnBadge = { "Електрика", "Сантехніка", "ОВК", "Газ", "Слабкострумові мережі" };
+        static readonly string[] WarnArt = { "warn_electric", "warn_water", "warn_hvac", "warn_gas", "warn_low", "" };
+        static readonly string[] WarnBadge = { "Електрика", "Сантехніка", "ОВК", "Газ", "Слабкострумові мережі", "Меблі та двері" };
         static readonly string[] WarnTitles =
         {
             "Порушення правил електромереж", "Порушення правил сантехніки", "Порушення правил ОВК",
-            "Порушення правил для газових мереж", "Порушення правил слабкострумових мереж"
+            "Порушення правил для газових мереж", "Порушення правил слабкострумових мереж", "Меблі заважають дверям"
         };
 
         void UpdateWarnDialog()
         {
             bool pending = !string.IsNullOrEmpty(_b.InfraPending);
-            if (pending && _warnDialog == null) ShowWarnDialog(Mathf.Clamp(_b.InfraPendingNet, 0, 4), _b.InfraPending, _b.InfraPendingHint);
+            if (pending && _warnDialog == null) ShowWarnDialog(Mathf.Clamp(_b.InfraPendingNet, 0, 5), _b.InfraPending, _b.InfraPendingHint);
             else if (!pending && _warnDialog != null) CloseWarnDialog();
             if (_warnArt != null) _warnArt.anchoredPosition = new Vector2(0f, Mathf.Sin(Time.unscaledTime * 2.2f) * 7f);
         }
@@ -54,8 +54,17 @@ namespace VRoom
             // the picture of the section, floating gently
             var slot = MakeRect("Picture Slot", card, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(34f, -170f), new Vector2(374f, 170f));
             var art = MakeRect("Picture", slot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-170f, -170f), new Vector2(170f, 170f));
-            var tex = Resources.Load<Texture2D>("Warn/" + WarnArt[net]);
-            if (tex != null)
+            var tex = WarnArt[net].Length > 0 ? Resources.Load<Texture2D>("Warn/" + WarnArt[net]) : null;
+            if (tex == null)
+            {
+                var img = art.gameObject.AddComponent<Image>();
+                img.sprite = Icon(RailIcons[1][0]);
+                img.color = purple;
+                img.preserveAspect = true;
+                img.raycastTarget = false;
+                art.localScale = Vector3.one * 0.6f;
+            }
+            else
             {
                 var img = art.gameObject.AddComponent<Image>();
                 img.sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);

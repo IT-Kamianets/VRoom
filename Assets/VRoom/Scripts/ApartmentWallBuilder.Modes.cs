@@ -73,7 +73,7 @@ namespace VRoom
                     break;
                 case CamMode.God:
                     FitGod(Points());
-                    _message = "Огляд, як у The Sims: ліва кнопка — посунути вид, права — крутити (навколо місця, де працював), Q і E — повернути, W A S D або край екрана — пересунути, коліщатко — наближення, T — вид зверху.";
+                    _message = "Ліва кнопка миші або W A S D — посунути вид, права або Q і E — повернути.\nКоліщатко — ближче чи далі, T — вид зверху.";
                     break;
                 case CamMode.Walk:
                     if (!StartWalking()) _camMode = CamMode.Overview;
@@ -111,7 +111,38 @@ namespace VRoom
 
         // ---------------------------------------------------------------- walking
 
-        // A point inside the contour to start from: the grid point nearest to the centre that is inside every wall.
+        // Room for a person at this point: not in an inner wall and not in a piece of furniture.
+        bool RoomToStand(Vector2 p)
+        {
+            foreach (var w in _inner)
+            {
+                InnerEnds(w, out var a, out var b);
+                if (DistanceToSegment(p, a, b) < w.thickness * 0.5f + 0.35f) return false;
+            }
+
+            const float half = 0.3f;
+            var body = new[] { p + new Vector2(-half, -half), p + new Vector2(half, -half), p + new Vector2(half, half), p + new Vector2(-half, half) };
+            foreach (var piece in _furniture)
+                if (piece != null && Overlap(body, Footprint(piece))) return false;
+            return true;
+        }
+
+        // Which way to look at the start: where the view is the longest, not into a wall.
+        static float OpenYaw(Vector3 eye)
+        {
+            Physics.SyncTransforms();
+            float best = -1f, yaw = 0f;
+            for (int i = 0; i < 16; i++)
+            {
+                float angle = i * 22.5f;
+                float reach = Physics.Raycast(eye, Quaternion.Euler(0f, angle, 0f) * Vector3.forward, out var hit, 12f) ? hit.distance : 12f;
+                if (reach > best + 0.05f) { best = reach; yaw = angle; }
+            }
+
+            return yaw;
+        }
+
+        // A point inside the contour to start from: the free grid point nearest to the centre that is inside every wall.
         bool StartWalking()
         {
             if (!_closed || _walls.Count < 3)
@@ -131,8 +162,8 @@ namespace VRoom
             }
 
             var centre = (min + max) * 0.5f;
-            Vector2? best = null;
-            float bestDistance = float.MaxValue;
+            Vector2? best = null, crowded = null;   // crowded: inside, but furniture or an inner wall is close; only when nothing better is left
+            float bestDistance = float.MaxValue, crowdedDistance = float.MaxValue;
             for (float x = min.x; x <= max.x; x += 0.25f)
             {
                 for (float z = min.y; z <= max.y; z += 0.25f)
@@ -140,16 +171,19 @@ namespace VRoom
                     var q = new Vector2(x, z);
                     if (!Inside(q, pts) || DistanceToContour(q, pts) < 0.6f) continue;
                     float d = (q - centre).sqrMagnitude;
-                    if (d < bestDistance) { bestDistance = d; best = q; }
+                    if (d < crowdedDistance) { crowdedDistance = d; crowded = q; }
+                    if (d < bestDistance && RoomToStand(q)) { bestDistance = d; best = q; }
                 }
             }
 
+            best = best ?? crowded;
             if (best == null)
             {
                 Fail("Не знайшов місця всередині квартири.");
                 return false;
             }
 
+            _walkYaw = OpenYaw(new Vector3(best.Value.x, 1.2f, best.Value.y));
             _walker = new GameObject("Walker", typeof(CharacterController));
             _walker.transform.SetParent(transform, false);
             _walker.transform.position = new Vector3(best.Value.x, 0f, best.Value.y);
@@ -158,7 +192,6 @@ namespace VRoom
             _controller.radius = 0.2f;
             _controller.center = new Vector3(0f, PersonHeightCm * 0.005f, 0f);
 
-            _walkYaw = 0f;
             _walkPitch = 0f;
             var cam = Camera.main;
             cam.orthographic = false;
@@ -553,7 +586,7 @@ namespace VRoom
             var ceilingMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
             ceilingMaterial.color = new Color(0.97f, 0.96f, 0.93f);
             ceilingMaterial.SetFloat("_Smoothness", 0.1f);
-            _ceiling.GetComponent<MeshRenderer>().sharedMaterial = ceilingMaterial;
+            _ceiling.GetComponent<MeshRenderer>().sharedMaterial = LitFromBelow(ceilingMaterial);
             TwoSided(ceilingMaterial);
             _ceiling.SetActive(_camMode == CamMode.Walk);
             BuildGlass(pts, top);

@@ -81,6 +81,7 @@ namespace VRoom
                 return;
             }
 
+            if (!_projectsRead) return;   // the list was not read in this run (Unity reloaded the scripts while playing): an empty list must never replace the file
             try
             {
                 if (_cur >= 0 && _cur < _projects.Count) StoreOpenProject();
@@ -95,11 +96,17 @@ namespace VRoom
                     saved.Add(_projects[i]);
                 }
 
-                System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
+                // written next to the file first and swapped in, so a crash in the middle never leaves half of it; the one before stays as .bak
+                string fresh = SavePath + ".new";
+                System.IO.File.WriteAllText(fresh, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
+                if (System.IO.File.Exists(SavePath)) System.IO.File.Replace(fresh, SavePath, SavePath + ".bak");
+                else System.IO.File.Move(fresh, SavePath);
                 if (savedCur >= 0) CloudQueue(saved[savedCur]);   // a copy in the account, for the headset
             }
             catch (System.Exception e) { Debug.LogWarning("Не вдалося зберегти проєкти: " + e.Message); }
         }
+
+        [System.NonSerialized] bool _projectsRead;   // Save() writes only after Load() has read the file
 
         void Load()
         {
@@ -121,7 +128,14 @@ namespace VRoom
                     }
                 }
             }
-            catch (System.Exception e) { Debug.LogWarning("Не вдалося завантажити проєкти: " + e.Message); }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("Не вдалося завантажити проєкти: " + e.Message);
+                // a file that cannot be read is put aside, not overwritten
+                try { if (System.IO.File.Exists(SavePath)) System.IO.File.Copy(SavePath, SavePath + ".broken", true); } catch (System.Exception) { }
+            }
+
+            _projectsRead = true;
 
             if (_cur >= 0 && _cur < _projects.Count)
             {
@@ -165,12 +179,12 @@ namespace VRoom
             ClearHistory();
             var savedFurniture = new List<Piece>(_projects[index].furniture ?? new List<Piece>());   // Rebuild() below saves the project: without the pieces on the scene it would wipe this list
             ClearFurniture();
-            if (savedFurniture.Count > 0) _restoring = savedFurniture.Count;   // while pieces are being restored Save() keeps the saved list as it is
+            if (savedFurniture.Count > 0) _restoring = new List<Piece>(savedFurniture);   // while pieces are being restored Save() keeps the saved list as it is
             _selected = -1;
             _page = Page.Editor;
             _confirmDelete = -1;
             _error = false;
-            _message = _closed ? "Контур замкнено: " + _walls.Count + " стін." : (_walls.Count > 0 ? "Продовжуй зі стіни №" + (_walls.Count + 1) + "." : "");
+            _message = _closed ? "Контур замкнено: " + WallsText(_walls.Count) + "." : (_walls.Count > 0 ? "Продовжуй зі стіни №" + (_walls.Count + 1) + "." : "");
             Rebuild();
             RestoreFurniture(savedFurniture);
             if (!VrMode) { CloudPull(index); LiveFollowOpen(index); }   // the headset may have changed it since; a watching headset shows it
@@ -329,7 +343,7 @@ namespace VRoom
                 var walls = i == _cur ? _walls : p.walls;
                 bool closed = i == _cur ? _closed : p.closed;
                 GUILayout.BeginHorizontal();
-                GUILayout.Label((i == _cur ? "▶ " : "") + p.name + "\n" + walls.Count + " стін" + (closed ? " · замкнено" : ""), _row, GUILayout.Width(200));
+                GUILayout.Label((i == _cur ? "▶ " : "") + p.name + "\n" + WallsText(walls.Count) + (closed ? " · замкнено" : ""), _row, GUILayout.Width(200));
                 if (GUILayout.Button("Відкрити", _button2, GUILayout.Height(44), GUILayout.Width(104))) { int idx = i; _pending = () => OpenProject(idx); }
                 bool sure = _confirmDelete == i;
                 if (GUILayout.Button(sure ? "Точно?" : "Видалити", _button2, GUILayout.Height(44), GUILayout.Width(104)))
@@ -403,7 +417,7 @@ namespace VRoom
             if (_walls.Count >= 3 && Vector2.Distance(pts[pts.Count - 1], pts[0]) < closeTolerance)
             {
                 _closed = true;
-                _message = "Контур замкнено: " + _walls.Count + " стін. Проєкт збережено.";
+                _message = "Контур замкнено: " + WallsText(_walls.Count) + ". Проєкт збережено.";
                 _visible = false;
             }
             else
@@ -444,9 +458,27 @@ namespace VRoom
             Rebuild();
         }
 
+        /// <summary>"1 стіна", "4 стіни", "5 стін".</summary>
+        public static string WallsText(int n) => n + " " + (n % 10 == 1 && n % 100 != 11 ? "стіна" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "стіни" : "стін");
+
         void Reset()
         {
             PushUndo();
+            // the furniture, the networks and the coverings belong to the rooms: without walls they would hang in the air
+            ClearFurniture();
+            _infra.Clear();
+            _infraSig = "";
+            _infraManual = false;
+            _infraSel = -1;
+            _infraAdding = null;
+            _infraBackup = null;
+            _infraPending = null;
+            _pendingRevert = null;
+            _finFloor = _finWall = _finCeiling = "";
+            _finTurn = 1;
+            _finRooms.Clear();
+            _finWalls.Clear();
+            FinishSetRoomQuiet(-1);
             _walls.Clear();
             _inner.Clear();
             _roomLabels.Clear();
@@ -455,7 +487,7 @@ namespace VRoom
             _origin = Vector2.zero;
             _h0 = 0f;
             _selected = -1;
-            _message = "Стіни проєкту стерто. Можна вводити заново.";
+            _message = "Проєкт стерто: можна починати заново. Повернути — стрілкою «назад».";
             _error = false;
             Rebuild();
         }
@@ -483,7 +515,17 @@ namespace VRoom
             BuildInner();
             ComputeRooms();
             if (_wall != null) Destroy(_wall);
-            if (_walls.Count == 0) { if (_floor != null) Destroy(_floor); BuildFittings(); return; }
+            if (_walls.Count == 0)
+            {
+                // an empty project: nothing of the one that was open before may stay on the scene
+                _wall = null;
+                UpdateFloorAndCollider(new List<Vector2>(), null);
+                BuildFittings();
+                DestroyNetworks();
+                DestroyFinishes();
+                ApplyLayerView();
+                return;
+            }
 
             _wall = new GameObject("ExteriorWalls", typeof(MeshFilter), typeof(MeshRenderer));
             _wall.transform.SetParent(transform, false);

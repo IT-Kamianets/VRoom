@@ -209,6 +209,7 @@ namespace VRoom
                     var mid = (a + b) * 0.5f + outward;
                     if (!SizeShown(wdir.magnitude, sel)) continue;
                     var lr = ExteriorLabel(cam, pts, i, s);
+                    if (UnderMessage(lr)) continue;
                     Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.85f));
                     GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : Color.white;
                     GUI.Label(lr, wdir.magnitude.ToString("0.00", CultureInfo.InvariantCulture) + " м", _planLabel);

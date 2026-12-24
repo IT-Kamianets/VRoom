@@ -26,6 +26,10 @@ namespace VRoom
 
         float ReservedRightPx(float s) => UseShell ? 0f : (WinW + 60f + ToolW) * s;
 
+        /// <summary>Where the editor screen shows its message now (screen pixels from the top), or an empty rectangle: no size or name is drawn over it.</summary>
+        public Rect MessageArea { get; set; }
+        bool UnderMessage(Rect r) => MessageArea.width > 0f && MessageArea.Overlaps(r);
+
         bool OverUi(Vector2 mouse, float s)
         {
             if (UseShell) return PointerOverUi != null && PointerOverUi();
@@ -210,6 +214,7 @@ namespace VRoom
             bool technical = LayerView == 1, empty = LayerView == 2;
             if (_floor != null) _floor.SetActive(LayerView == 0);
             ShowFittings(!empty);
+            foreach (var piece in _furniture) ShowPiece(piece);
             if (_innerObject != null)
             {
                 _innerObject.SetActive(!empty);
@@ -225,6 +230,13 @@ namespace VRoom
 
             ApplyNetworks();
             ApplyFinishes();
+        }
+
+        // The empty view has no furniture. Only the pictures are switched off, so the pieces stay in the project as they are.
+        void ShowPiece(GameObject piece)
+        {
+            if (piece == null) return;
+            foreach (var r in piece.GetComponentsInChildren<Renderer>()) r.enabled = LayerView != 2;
         }
 
         // Walls turn see-through in the technical view, so the networks inside the rooms can be seen through them.

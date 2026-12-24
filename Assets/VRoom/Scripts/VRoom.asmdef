@@ -3,6 +3,7 @@
     "rootNamespace": "VRoom",
     "references": [
         "ITKamianets.Engine.Core",
+        "ITKamianets.Engine.Input",
         "UnityEngine.UI",
         "Unity.TextMeshPro",
         "ITKamianets.Engine.Firebase",

@@ -199,10 +199,10 @@ namespace VRoom
         [Serializable] class Piece { public string title, url; public float x, z, angle, y; }
 
         int _restoreToken;
-        int _restoring;
+        List<Piece> _restoring = new List<Piece>();   // the saved pieces that are not on the scene yet
 
         /// <summary>True while the saved furniture of the opened project is still being downloaded.</summary>
-        bool FurnitureLoading => _restoring > 0;
+        bool FurnitureLoading => _restoring.Count > 0;
 
         List<Piece> CollectFurniture()
         {
@@ -218,13 +218,21 @@ namespace VRoom
             return list;
         }
 
+        /// <summary>All furniture of the open project: what stands on the scene and what is still being downloaded.</summary>
+        List<Piece> WholeFurniture()
+        {
+            var list = CollectFurniture();
+            list.AddRange(_restoring);
+            return list;
+        }
+
         readonly List<Piece> _failedPieces = new List<Piece>();
 
         // Removes all furniture of the project that was open (and stops restoring it).
         void ClearFurniture()
         {
             _restoreToken++;
-            _restoring = 0;
+            _restoring = new List<Piece>();
             _loadingModel = false;
             _failedPieces.Clear();
             if (_carry != null) { _info.Remove(_carry); Destroy(_carry); }
@@ -243,7 +251,7 @@ namespace VRoom
             if (saved == null || saved.Count == 0) return;
             int token = ++_restoreToken;
             var pieces = new List<Piece>(saved);
-            _restoring = pieces.Count;
+            _restoring = new List<Piece>(pieces);
             _loadingModel = true;
             Version++;
             int failed = 0;
@@ -265,9 +273,10 @@ namespace VRoom
                     {
                         root.transform.SetPositionAndRotation(new Vector3(piece.x, piece.y, piece.z), Quaternion.Euler(0f, piece.angle, 0f));
                         _furniture.Add(root);
+                        ShowPiece(root);
                     }
 
-                    _restoring--;
+                    _restoring.RemoveAt(0);
                     Version++;
                 }
             }
@@ -275,7 +284,7 @@ namespace VRoom
             {
                 if (token == _restoreToken)
                 {
-                    _restoring = 0;
+                    _restoring.Clear();
                     _loadingModel = false;
                     if (failed > 0) { _error = true; _message = "Не вдалося відновити меблів: " + failed + "."; }
                     Save();   // the restored furniture (e.g. after Undo) is what the project keeps
@@ -524,6 +533,8 @@ namespace VRoom
             Version++;
         }
 
+        const string PieceInTheWay = "Тут уже стоять інші меблі.";
+
         // May this piece stand where it is: inside the apartment, clear of the walls, clear of other furniture.
         bool CanStand(GameObject piece, out string reason)
         {
@@ -557,7 +568,7 @@ namespace VRoom
             {
                 if (other == null || other == piece) continue;
                 if (!SameHeight(piece, other)) continue;   // a piece hung high on a wall passes over the low ones, and the other way round
-                if (Overlap(area, Footprint(other))) { reason = "Тут уже стоять інші меблі."; return false; }
+                if (Overlap(area, Footprint(other))) { reason = PieceInTheWay; return false; }
             }
 
             return true;
@@ -617,16 +628,17 @@ namespace VRoom
                 _selInner = -1;
                 _selOp = false;
                 _error = false;
-                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити. R або , . повертають на 90°; права кнопка та тягніння повертає вільно; затисніть Ctrl і рухайте мишку вгору-вниз, щоб підняти чи опустити (або PageUp/PageDown); Delete видаляє.";
+                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити.\nR — повернути на 90°, права кнопка й тягніння — вільно.\nCtrl і мишка вгору-вниз — підняти чи опустити, Delete — видалити.";
             }
 
             Version++;
         }
 
-        void DeleteFurniture(GameObject piece)
+        /// <param name="remember">false for the second and later pieces of one command, so that one undo brings them all back.</param>
+        void DeleteFurniture(GameObject piece, bool remember = true)
         {
             string name = _info.TryGetValue(piece, out var info) ? info.Title : "";
-            if (_carry == piece && _carryExisting && _carryBefore != null) PushSnapshot(_carryBefore); else PushUndo();
+            if (remember) { if (_carry == piece && _carryExisting && _carryBefore != null) PushSnapshot(_carryBefore); else PushUndo(); }
             if (_carry == piece) _carry = null;
             if (_selFurniture == piece) _selFurniture = null;
             if (_hoverFurniture == piece) _hoverFurniture = null;

@@ -675,8 +675,10 @@ namespace VRoom
         void ChatRefreshBubble(ChatMsg m)
         {
             if (m.textView == null) return;
-            m.textView.text = ChatFormat(m.text);
-            m.textView.gameObject.SetActive(m.text.Length > 0 || m.user);
+            // A local model needs half a minute for the first word: an empty bubble looks as if the chat hung.
+            bool waiting = _chatBusy && !m.user && m.text.Length == 0 && m == _chatMsgs[_chatMsgs.Count - 1];
+            m.textView.text = waiting ? "Думаю…" : ChatFormat(m.text);
+            m.textView.gameObject.SetActive(m.text.Length > 0 || m.user || waiting);
             m.toolsView.text = m.tools.Count > 0 ? "• " + string.Join("  • ", m.tools) : "";
             m.toolsView.gameObject.SetActive(m.tools.Count > 0);
         }
@@ -692,7 +694,8 @@ namespace VRoom
         {
             if (_chatBusy || _chatMsgs.Count == 0) return false;
             var last = _chatMsgs[_chatMsgs.Count - 1];
-            return !last.user && last.text.TrimEnd().EndsWith("?");
+            // The question is the last thing said; a small model likes to add «Так» або «Ні» after it.
+            return !last.user && Regex.IsMatch(last.text, @"\?[\s\W]*((так|ні|або|чи|yes|no|or)[\s\W]*)*$", RegexOptions.IgnoreCase);
         }
 
         // the microphone is red while it listens
@@ -736,6 +739,7 @@ namespace VRoom
         {
             AgentEnsureOnce();
             VoiceTick();
+            FramePacer.ModelThinking = _chatBusy;   // the model needs the video card more than the picture does
             if (_page != Page.Chat || _chatContent == null) return;
             ChatFitField();
             if (!_chatDirty) return;
@@ -790,6 +794,7 @@ namespace VRoom
 
             _chatBusy = true;
             _chatDirty = true;
+            _chatAfterTool = false;
             StartCoroutine(ChatRun(text, reply));
         }
 
@@ -831,39 +836,45 @@ namespace VRoom
             string project = _b.ProjectName;
             string failure = null;
 
-            // the agent session of this project: made once, remembered between runs
-            if (string.IsNullOrEmpty(_chatSession))
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                using (var create = ChatRequest("POST", "/v1/sessions", new JObject { ["title"] = project }.ToString(), false, null))
+                bool forgotten = false;
+                // the agent session of this project: made once, remembered between runs
+                if (string.IsNullOrEmpty(_chatSession))
                 {
-                    create.timeout = 10;
-                    yield return create.SendWebRequest();
-                    if (create.result == UnityWebRequest.Result.Success)
+                    using (var create = ChatRequest("POST", "/v1/sessions", new JObject { ["title"] = project }.ToString(), false, null))
                     {
-                        try { _chatSession = (string)JObject.Parse(create.downloadHandler.text)["id"]; PlayerPrefs.SetString("VRoomChatSession." + project, _chatSession); }
-                        catch { failure = "Агент відповів незрозуміло."; }
+                        create.timeout = 10;
+                        yield return create.SendWebRequest();
+                        if (create.result == UnityWebRequest.Result.Success)
+                        {
+                            try { _chatSession = (string)JObject.Parse(create.downloadHandler.text)["id"]; PlayerPrefs.SetString("VRoomChatSession." + project, _chatSession); }
+                            catch { failure = "Агент відповів незрозуміло."; }
+                        }
+                        else failure = ChatFailure(create);
                     }
-                    else failure = ChatFailure(create);
                 }
-            }
 
-            if (failure == null)
-            {
-                string body = new JObject { ["text"] = "[VRoom project: " + project + "]\n" + text }.ToString();
-                bool finished = false;
-                var sse = new ChatSse(json => { ChatOnEvent(reply, json, ref finished); _chatDirty = true; });
-                _chatRequest = ChatRequest("POST", "/v1/sessions/" + _chatSession + "/messages", body, true, sse);
-                _chatRequest.timeout = 0;
-                yield return _chatRequest.SendWebRequest();
-                if (_chatRequest.result != UnityWebRequest.Result.Success && !_chatStopped)
+                if (failure == null)
                 {
-                    // the agent forgot this session (a new data folder): the next message starts a fresh one
-                    if (_chatRequest.responseCode == 404) { _chatSession = ""; PlayerPrefs.DeleteKey("VRoomChatSession." + project); }
-                    failure = ChatFailure(_chatRequest);
+                    string body = new JObject { ["text"] = "[VRoom project: " + project + "]\n" + text }.ToString();
+                    bool finished = false;
+                    var sse = new ChatSse(json => { ChatOnEvent(reply, json, ref finished); _chatDirty = true; });
+                    _chatRequest = ChatRequest("POST", "/v1/sessions/" + _chatSession + "/messages", body, true, sse);
+                    _chatRequest.timeout = 0;
+                    yield return _chatRequest.SendWebRequest();
+                    if (_chatRequest.result != UnityWebRequest.Result.Success && !_chatStopped)
+                    {
+                        // the agent forgot this session (a new data folder): the message is sent once more in a fresh one
+                        if (_chatRequest.responseCode == 404) { _chatSession = ""; PlayerPrefs.DeleteKey("VRoomChatSession." + project); forgotten = attempt == 0; }
+                        if (!forgotten) failure = ChatFailure(_chatRequest);
+                    }
+
+                    _chatRequest.Dispose();
+                    _chatRequest = null;
                 }
 
-                _chatRequest.Dispose();
-                _chatRequest = null;
+                if (!forgotten) break;
             }
 
             if (failure != null) reply.text += (reply.text.Length > 0 ? "\n" : "") + failure;
@@ -983,9 +994,12 @@ namespace VRoom
         string ChatFailure(UnityWebRequest request)
         {
             if (request.responseCode == 401) return "Агент не прийняв токен. Запустіть ярлик «OpenUnity + VRoom» (він задає токен) або перевірте файл .open-unity/token.";
+            if (request.responseCode == 0 && AgentConfig() == null) return "Агент openUnity на цьому комп'ютері ще не встановлений або жодного разу не запускався, тому чат не може відповісти. Встановіть агента та запустіть його один раз — далі VRoom вмикатиме його сам.";
             if (request.responseCode == 0) return "Агент не відповідає на " + AgentUrl + ". Запустіть ярлик «OpenUnity + VRoom» або команду open-unity --serve.";
             return "Агент відповів помилкою " + request.responseCode + ".";
         }
+
+        bool _chatAfterTool;
 
         void ChatOnEvent(ChatMsg reply, string json, ref bool finished)
         {
@@ -996,9 +1010,12 @@ namespace VRoom
             switch ((string)e["type"])
             {
                 case "text":
+                    if (_chatAfterTool && reply.text.Length > 0 && !reply.text.EndsWith("\n")) reply.text += "\n";   // what is said after an action is a new line
+                    _chatAfterTool = false;
                     reply.text += (string)e["delta"];
                     break;
                 case "tool_call":
+                    _chatAfterTool = true;
                     reply.tools.Add(ChatToolName((string)e["tool"]));
                     break;
                 case "tool_result":

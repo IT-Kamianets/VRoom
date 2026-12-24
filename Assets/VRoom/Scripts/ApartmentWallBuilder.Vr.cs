@@ -232,7 +232,7 @@ namespace VRoom
         public bool VrToggleNetworks()
         {
             bool on = LayerView != 1;
-            if (on) { SetLayerView(1); AutoInfrastructure(); }
+            if (on) { SetLayerView(1); if (!AutoInfraOn || _infra.Count == 0) AutoInfrastructure(); }   // what is laid already (and moved by hand) stays
             else SetLayerView(0);
             return on;
         }

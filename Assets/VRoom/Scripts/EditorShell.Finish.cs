@@ -153,7 +153,7 @@ namespace VRoom
         {
             if (_finCurrentLabel == null) return;
             if (_b.FinishRoom < 0 || (WallOnly && !_b.FinishWallSet))
-                _finCurrentLabel.text = _finSurface == 1 ? "Клацніть по стіні в квартирі" : "Клацніть по підлозі кімнати в квартирі";
+                _finCurrentLabel.text = _finSurface == 1 ? "Клацніть по стіні в квартирі" : _finSurface == 2 ? "Клацніть по стелі кімнати в квартирі" : "Клацніть по підлозі кімнати в квартирі";
             else
                 _finCurrentLabel.text = WallOnly ? "Застосувати: вибрана стіна (" + _b.FinishRoomName(_b.FinishRoom) + ")" : "Застосувати для кімнати: " + _b.FinishRoomName(_b.FinishRoom);
         }
@@ -162,7 +162,7 @@ namespace VRoom
         {
             if (FinishCatalog.Find(_finPick) == null) { ShowToast("Спочатку оберіть покриття в каталозі."); return; }
             if (whole) { _b.FinishApply(FinSurface, _finPick, null); ShowToast("Покриття покладено в усій квартирі."); return; }
-            if (!HasFinishTarget) { ShowToast(_finSurface == 1 ? "Клацніть по стіні в квартирі." : "Клацніть по підлозі кімнати в квартирі."); return; }
+            if (!HasFinishTarget) { ShowToast(_finSurface == 1 ? "Клацніть по стіні в квартирі." : _finSurface == 2 ? "Клацніть по стелі кімнати в квартирі." : "Клацніть по підлозі кімнати в квартирі."); return; }
             if (WallOnly) _b.FinishApplyWall(_finPick);
             else _b.FinishApply(FinSurface, _finPick, new List<int> { _b.FinishRoom });
         }

@@ -95,7 +95,7 @@ namespace VRoom
                 string reason = "";
                 bool placed = false;
                 if (hasPoint) placed = FindSpot(piece, new Vector2(x, z), angle, out reason);
-                else if (hangs && RemoteHangAbove(piece, near, query, ref where)) placed = true;
+                else if (hangs && RemoteHangAbove(piece, near, query, roomIndex, ref where)) placed = true;
                 else
                 {
                     bool isTable = TitleFits(item.Title, "стіл|table");
@@ -186,7 +186,7 @@ namespace VRoom
 
                 // "по центру стіни", "посередині стіни": in the middle of the free stretch of the wall it stands at.
                 if (!hasPoint && RemoteHas(Fold(near), "центр", "середин", "посередин", "middle", "center") && RemoteHas(Fold(near), "стин", "стен", "wall", "вікн", "викн", "окн", "window")) RemoteCenterAlongWall(piece);
-                if (hangs && piece.transform.position.y < 0.05f && !RemoteHang(piece, new Vector2(piece.transform.position.x, piece.transform.position.z), null) && !hasPoint)
+                if (hangs && piece.transform.position.y < 0.05f && !RemoteHang(piece, new Vector2(piece.transform.position.x, piece.transform.position.z), null, roomIndex) && !hasPoint)
                 {
                     _info.Remove(piece);
                     Destroy(piece);
@@ -260,7 +260,7 @@ namespace VRoom
                     {
                         var piece = _furniture[i];
                         if (piece == null || !_info.TryGetValue(piece, out var info) || !(exact ? NamesExactly(info.Title, query) : TitleFits(info.Title, query))) continue;
-                        int at = rooms ? RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) : -1;
+                        int at = rooms ? RoomOfPiece(piece) : -1;
                         if (fromIndex >= 0 && at != fromIndex) continue;
                         if (fromIndex < 0 && pass == 0 && toIndex >= 0 && at != toIndex) continue;   // first look in the target room
                         chosen = piece;
@@ -291,7 +291,7 @@ namespace VRoom
                     placed = FindSpot(chosen, here, oldRotation.eulerAngles.y + extraTurn, out reason, RoomAtPoint(here), 6);
                     if (!placed) reason = "Після повороту меблі не вміщаються. " + reason;
                 }
-                else if (hangs && RemoteHangAbove(chosen, near, query, ref where)) placed = true;
+                else if (hangs && RemoteHangAbove(chosen, near, query, toIndex, ref where)) placed = true;
                 else
                 {
                     foreach (var target in targets)
@@ -316,7 +316,7 @@ namespace VRoom
 
                 if (RemoteHas(Fold(near), "центр", "середин", "посередин", "middle", "center") && RemoteHas(Fold(near), "стин", "стен", "wall", "вікн", "викн", "окн", "window")) RemoteCenterAlongWall(chosen);
                 if ((oldPosition.y > 0.05f || hangs) && chosen.transform.position.y < 0.05f
-                    && !RemoteHang(chosen, new Vector2(chosen.transform.position.x, chosen.transform.position.z), null))
+                    && !RemoteHang(chosen, new Vector2(chosen.transform.position.x, chosen.transform.position.z), null, toIndex))
                 {
                     // what hangs on a wall hangs on the new one too
                     chosen.transform.SetPositionAndRotation(oldPosition, oldRotation);
@@ -334,7 +334,7 @@ namespace VRoom
                     {
                         var other = _furniture[i];
                         if (other == null || other == chosen || !_info.TryGetValue(other, out var oi) || !TitleFits(oi.Title, query)) continue;
-                        int at = RoomAtPoint(new Vector2(other.transform.position.x, other.transform.position.z));
+                        int at = RoomOfPiece(other);
                         if (at < 0 || at == toIndex) continue;
                         RemoteMoveAt(query, NameOf(at), room, near, turn, hasTurn);
                         return;
@@ -439,7 +439,7 @@ namespace VRoom
             if (!everything) query = Regex.Replace(query, @"(^|\|)\s*(всі|усі|все|усе|all|все)\s+", "$1", RegexOptions.IgnoreCase);   // "всі столи" names the tables
             int removed = 0;
             var titles = new List<string>();
-            bool InRoom(GameObject piece) => roomIndex < 0 || RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) == roomIndex;
+            bool InRoom(GameObject piece) => roomIndex < 0 || RoomOfPiece(piece) == roomIndex;
             // When a piece has the very name, only such pieces go: "видали тумбочку" must not take the washbasin cabinet.
             bool exact = false;
             foreach (var piece in _furniture)
@@ -712,13 +712,23 @@ namespace VRoom
         // Pieces that hang on a wall and do not stand on the floor.
         static bool RemoteHangs(string title) => RemoteHas(Fold(title), "дзеркал", "зеркал", "mirror", "настінн");
 
+        // The room a piece belongs to. What hangs on a wall has its middle at the wall itself, where no room is: then the place in front of it counts.
+        int RoomOfPiece(GameObject piece) => RoomBefore(new Vector2(piece.transform.position.x, piece.transform.position.z), piece.transform.eulerAngles.y);
+
+        int RoomBefore(Vector2 p, float yaw)
+        {
+            int room = RoomAtPoint(p);
+            return room >= 0 ? room : RoomNearWall(p, new Vector2(Mathf.Sin(yaw * Mathf.Deg2Rad), Mathf.Cos(yaw * Mathf.Deg2Rad)));
+        }
+
         // Hangs the piece on the wall nearest to the point: at 1.4 m, or above the piece that stands there. False: it stays as it was.
-        bool RemoteHang(GameObject piece, Vector2 at, GameObject above)
+        // room: the only room it may hang in (-1 = any), for the nearest wall can belong to the one next door.
+        bool RemoteHang(GameObject piece, Vector2 at, GameObject above, int room)
         {
             if (!_info.TryGetValue(piece, out var info)) return false;
             var position = piece.transform.position;
             var rotation = piece.transform.rotation;
-            if (WallSnap(piece, at, out var spot, out var yaw))
+            if (WallSnap(piece, at, out var spot, out var yaw) && (room < 0 || RoomBefore(spot, yaw) == room))
             {
                 float low = above != null ? RemoteBounds(above).max.y + 0.1f : 0f;
                 float height = Mathf.Clamp(Mathf.Max(1.4f, low), 0f, Mathf.Max(0f, 2.5f - info.Local.size.y));
@@ -730,14 +740,14 @@ namespace VRoom
             return false;
         }
 
-        // "над умивальником": over a piece that already stands by a wall.
-        bool RemoteHangAbove(GameObject piece, string near, string query, ref string where)
+        // "над умивальником": over a piece that already stands by a wall, in the room that was asked for (-1 = any).
+        bool RemoteHangAbove(GameObject piece, string near, string query, int room, ref string where)
         {
             if (!RemoteHas(Fold(near), "над", "above", "over")) return false;
-            var reference = RemoteReference(near, query);
+            var reference = RemoteReference(near, query, room);
             if (reference == null) return false;
             var center = RemoteBounds(reference).center;
-            if (!RemoteHang(piece, new Vector2(center.x, center.z), reference)) return false;
+            if (!RemoteHang(piece, new Vector2(center.x, center.z), reference, room)) return false;
             where = "над «" + _info[reference].Title + "»";
             return true;
         }
@@ -1218,9 +1228,10 @@ namespace VRoom
 
         // Turns "Коридор" + "біля вікна" into places to try, best first. Returns the problem to tell the user, or null.
         // The placed piece that the words name ("біля столу", "напроти холодильника"), or null. Pieces that fit
-        // excludeQuery (the one being placed or moved) are not taken.
-        GameObject RemoteReference(string near, string excludeQuery)
+        // excludeQuery (the one being placed or moved) are not taken. room: only the pieces of this room (-1 = of the whole apartment).
+        GameObject RemoteReference(string near, string excludeQuery, int room = -1)
         {
+            bool InRoom(GameObject piece) => room < 0 || RoomOfPiece(piece) == room;
             var said = Array.FindAll(Fold(near).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries), w => w != "биля");   // "біля" without its ending looks like "Білий" of a title
             foreach (var w in said)
             {
@@ -1228,7 +1239,7 @@ namespace VRoom
                 // "біля раковини / мийки": the kitchen cabinet with a sink stands in the scene under another name.
                 if (RemoteHas(w, "раковин", "мийк", "мойк", "sink"))
                     for (int i = _furniture.Count - 1; i >= 0; i--)
-                        if (_furniture[i] != null && _info.TryGetValue(_furniture[i], out var sinkInfo) && Fold(sinkInfo.Title).Contains("мийк")) return _furniture[i];
+                        if (_furniture[i] != null && _info.TryGetValue(_furniture[i], out var sinkInfo) && Fold(sinkInfo.Title).Contains("мийк") && InRoom(_furniture[i])) return _furniture[i];
                 var kind = BestKind(w);
                 if (!kind.HasValue) continue;
                 // Of several tables "біля обіднього столу" is the one whose title has the most of the words said.
@@ -1238,6 +1249,7 @@ namespace VRoom
                 {
                     var piece = _furniture[i];
                     if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
+                    if (!InRoom(piece)) continue;
                     int same = RemoteSameWords(info.Title, said);
                     if (same <= most || !(TitleHasWord(info.Title, kind.Value.Target, kind.Value.Extra) || NamesExactly(info.Title, w))) continue;
                     if (!string.IsNullOrWhiteSpace(excludeQuery) && TitleFits(info.Title, excludeQuery)) continue;
@@ -1250,6 +1262,10 @@ namespace VRoom
 
             return null;
         }
+
+        // With tables in two rooms "у спальню біля столу" means the table of the bedroom; a piece of another room only when this one has none.
+        GameObject RemoteReferenceFor(string near, string excludeQuery, int room) =>
+            (room >= 0 ? RemoteReference(near, excludeQuery, room) : null) ?? RemoteReference(near, excludeQuery);
 
         // The angle (yaw or yaw + 90) at which the longer side of the piece runs along the wall whose inward direction is <paramref name="wall"/>.
         static float AlongWallYaw(GameObject piece, float yaw, Vector2 wall)
@@ -1310,7 +1326,7 @@ namespace VRoom
             else if (RemoteHas(n, "центр", "середин", "серед", "посередин", "middle", "center", "centre")) mode = "center";
             else if (RemoteHas(n, "стин", "стина", "стен", "стена", "wall")) mode = "wall";
             // "біля столу" / "напроти холодильника": the place is given by a piece that already stands in the apartment.
-            var reference = (mode.Length == 0 || mode == "wall") ? RemoteReference(near, excludeQuery) : null;
+            var reference = (mode.Length == 0 || mode == "wall") ? RemoteReferenceFor(near, excludeQuery, roomIndex) : null;
             bool opposite = RemoteHas(n, "напрот", "навпрот", "напротив", "opposite", "across");
             Vector2 referenceCenter = Vector2.zero;
             string referenceTitle = "";
@@ -1581,7 +1597,7 @@ namespace VRoom
                 return true;
             }
 
-            var reference = RemoteReference(near, excludeQuery);
+            var reference = RemoteReferenceFor(near, excludeQuery, roomIndex);
             if (reference == null) return false;
             var rb = RemoteBounds(reference);
             var center = new Vector2(rb.center.x, rb.center.z);

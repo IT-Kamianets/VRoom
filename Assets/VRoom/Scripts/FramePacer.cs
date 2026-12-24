@@ -1,4 +1,6 @@
+using ITKamianets.Engine.Input;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.XR;
 
 namespace VRoom
@@ -17,8 +19,10 @@ namespace VRoom
         /// <summary>The agent's model is answering on this video card.</summary>
         public static bool ModelThinking { get; set; }
 
+        const string MapName = "Activity";
+
         float _activeUntil;
-        Vector2 _mouse;
+        InputAction _any;
         Transform _view;
         Vector3 _viewPosition;
         Quaternion _viewRotation;
@@ -36,21 +40,30 @@ namespace VRoom
 
         void Awake()
         {
-            useGUILayout = false;   // OnGUI only listens here, it draws nothing
+            // one action for every sign of life: the mouse moves, a button, the wheel, a finger, any key
+            var map = EngineInput.Default.Asset.FindActionMap(MapName) ?? EngineInput.Default.AddMap(MapName, m =>
+            {
+                var any = m.AddAction("Any", InputActionType.PassThrough);
+                foreach (var path in new[] { "<Mouse>/delta", "<Mouse>/scroll", "<Mouse>/leftButton", "<Mouse>/rightButton", "<Mouse>/middleButton", "<Keyboard>/anyKey" })
+                    any.AddBinding(path, groups: EngineInputActions.Groups.KeyboardMouse);
+                any.AddBinding("<Touchscreen>/primaryTouch/press", groups: EngineInputActions.Groups.Touch);
+                any.AddBinding("<Touchscreen>/primaryTouch/delta", groups: EngineInputActions.Groups.Touch);
+            });
+            _any = map.FindAction("Any", true);
+            _any.performed += OnAny;
             _before = Application.targetFrameRate;
             Wake();
         }
 
-        void OnDestroy() => Application.targetFrameRate = _before;
+        void OnDestroy()
+        {
+            if (_any != null) _any.performed -= OnAny;
+            Application.targetFrameRate = _before;
+        }
 
         void Wake() => _activeUntil = Time.unscaledTime + StayActive;
 
-        void OnGUI()
-        {
-            var e = Event.current;
-            if (e.isMouse || e.isKey || e.isScrollWheel || (e.mousePosition - _mouse).sqrMagnitude > 1f) Wake();
-            _mouse = e.mousePosition;
-        }
+        void OnAny(InputAction.CallbackContext context) => Wake();
 
         void LateUpdate()
         {

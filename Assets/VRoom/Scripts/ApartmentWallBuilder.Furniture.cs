@@ -199,10 +199,10 @@ namespace VRoom
         [Serializable] class Piece { public string title, url; public float x, z, angle, y; }
 
         int _restoreToken;
-        int _restoring;
+        List<Piece> _restoring = new List<Piece>();   // the saved pieces that are not on the scene yet
 
         /// <summary>True while the saved furniture of the opened project is still being downloaded.</summary>
-        bool FurnitureLoading => _restoring > 0;
+        bool FurnitureLoading => _restoring.Count > 0;
 
         List<Piece> CollectFurniture()
         {
@@ -218,13 +218,21 @@ namespace VRoom
             return list;
         }
 
+        /// <summary>All furniture of the open project: what stands on the scene and what is still being downloaded.</summary>
+        List<Piece> WholeFurniture()
+        {
+            var list = CollectFurniture();
+            list.AddRange(_restoring);
+            return list;
+        }
+
         readonly List<Piece> _failedPieces = new List<Piece>();
 
         // Removes all furniture of the project that was open (and stops restoring it).
         void ClearFurniture()
         {
             _restoreToken++;
-            _restoring = 0;
+            _restoring = new List<Piece>();
             _loadingModel = false;
             _failedPieces.Clear();
             if (_carry != null) { _info.Remove(_carry); Destroy(_carry); }
@@ -243,7 +251,7 @@ namespace VRoom
             if (saved == null || saved.Count == 0) return;
             int token = ++_restoreToken;
             var pieces = new List<Piece>(saved);
-            _restoring = pieces.Count;
+            _restoring = new List<Piece>(pieces);
             _loadingModel = true;
             Version++;
             int failed = 0;
@@ -268,7 +276,7 @@ namespace VRoom
                         ShowPiece(root);
                     }
 
-                    _restoring--;
+                    _restoring.RemoveAt(0);
                     Version++;
                 }
             }
@@ -276,7 +284,7 @@ namespace VRoom
             {
                 if (token == _restoreToken)
                 {
-                    _restoring = 0;
+                    _restoring.Clear();
                     _loadingModel = false;
                     if (failed > 0) { _error = true; _message = "Не вдалося відновити меблів: " + failed + "."; }
                     Save();   // the restored furniture (e.g. after Undo) is what the project keeps

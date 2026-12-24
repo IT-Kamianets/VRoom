@@ -19,7 +19,7 @@ namespace VRoom
             public float h0;
             public List<Inner> inner;
             public List<RoomLabel> rooms;
-            public List<Piece> furniture;   // null while the furniture is still being restored: then it is left alone
+            public List<Piece> furniture;   // the pieces that are still being downloaded are in it too
             public List<InfraItem> infra;
             public int infraMode;
             public bool infraManual;
@@ -35,7 +35,7 @@ namespace VRoom
 
         Snapshot Take()
         {
-            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = FurnitureLoading ? null : CollectFurniture(), infra = _infra.ConvertAll(InfClone), infraMode = _infraMode, infraManual = _infraManual, infraSig = _infraSig,
+            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = WholeFurniture(), infra = _infra.ConvertAll(InfClone), infraMode = _infraMode, infraManual = _infraManual, infraSig = _infraSig,
                 finFloor = _finFloor, finWall = _finWall, finCeiling = _finCeiling, finTurn = _finTurn, finRooms = _finRooms.ConvertAll(CloneFinish), finWalls = _finWalls.ConvertAll(CloneFinish) };
         }
 
@@ -50,17 +50,24 @@ namespace VRoom
             _redo.Clear();
         }
 
+        // The same pieces in the same places, in any order (a piece that failed to download goes to the end of the list).
         static bool SameFurniture(List<Piece> a, List<Piece> b)
         {
             if (a.Count != b.Count) return false;
-            for (int i = 0; i < a.Count; i++)
+            var left = new List<Piece>(b);
+            foreach (var p in a)
             {
-                if (a[i].url != b[i].url || Mathf.Abs(a[i].x - b[i].x) > 0.001f || Mathf.Abs(a[i].z - b[i].z) > 0.001f || Mathf.Abs(a[i].y - b[i].y) > 0.001f
-                    || Mathf.Abs(Mathf.DeltaAngle(a[i].angle, b[i].angle)) > 0.01f) return false;
+                int at = left.FindIndex(q => SamePiece(p, q));
+                if (at < 0) return false;
+                left.RemoveAt(at);
             }
 
             return true;
         }
+
+        static bool SamePiece(Piece a, Piece b) =>
+            AssetraCatalog.ForDevice(a.url) == AssetraCatalog.ForDevice(b.url) && Mathf.Abs(a.x - b.x) <= 0.001f && Mathf.Abs(a.z - b.z) <= 0.001f
+            && Mathf.Abs(a.y - b.y) <= 0.001f && Mathf.Abs(Mathf.DeltaAngle(a.angle, b.angle)) <= 0.01f;
 
         void Restore(Snapshot s)
         {
@@ -90,9 +97,10 @@ namespace VRoom
             _selInner = -1;
             _selOp = false;
             // the furniture is put back only when it differs (pieces are downloaded again, so not on every wall undo)
-            if (s.furniture != null && !FurnitureLoading && !SameFurniture(s.furniture, CollectFurniture()))
+            if (s.furniture != null && !SameFurniture(s.furniture, WholeFurniture()))
             {
                 ClearFurniture();
+                if (_cur >= 0 && _cur < _projects.Count) _projects[_cur].furniture = new List<Piece>(s.furniture);   // what Save() keeps until the pieces are on the scene
                 RestoreFurniture(s.furniture);
             }
         }

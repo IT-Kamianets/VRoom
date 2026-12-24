@@ -22,6 +22,12 @@ namespace VRoom
             public List<Piece> furniture;   // null while the furniture is still being restored: then it is left alone
             public List<InfraItem> infra;
             public int infraMode;
+            public bool infraManual;
+            public string infraSig;
+            public string finFloor, finWall, finCeiling;
+            public int finTurn;
+            public List<RoomFinish> finRooms;
+            public List<WallFinish> finWalls;
         }
 
         readonly List<Snapshot> _undo = new List<Snapshot>();
@@ -29,8 +35,12 @@ namespace VRoom
 
         Snapshot Take()
         {
-            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = FurnitureLoading ? null : CollectFurniture(), infra = _infra.ConvertAll(InfClone), infraMode = _infraMode };
+            return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = FurnitureLoading ? null : CollectFurniture(), infra = _infra.ConvertAll(InfClone), infraMode = _infraMode, infraManual = _infraManual, infraSig = _infraSig,
+                finFloor = _finFloor, finWall = _finWall, finCeiling = _finCeiling, finTurn = _finTurn, finRooms = _finRooms.ConvertAll(CloneFinish), finWalls = _finWalls.ConvertAll(CloneFinish) };
         }
+
+        static RoomFinish CloneFinish(RoomFinish f) => new RoomFinish { x = f.x, z = f.z, floor = f.floor, wall = f.wall, ceiling = f.ceiling, turn = f.turn };
+        static WallFinish CloneFinish(WallFinish f) => new WallFinish { x = f.x, z = f.z, nx = f.nx, nz = f.nz, id = f.id };
 
         // Adds a snapshot taken earlier (before a change that is only known to succeed now) to the undo history.
         void PushSnapshot(Snapshot s)
@@ -45,7 +55,7 @@ namespace VRoom
             if (a.Count != b.Count) return false;
             for (int i = 0; i < a.Count; i++)
             {
-                if (a[i].url != b[i].url || Mathf.Abs(a[i].x - b[i].x) > 0.001f || Mathf.Abs(a[i].z - b[i].z) > 0.001f
+                if (a[i].url != b[i].url || Mathf.Abs(a[i].x - b[i].x) > 0.001f || Mathf.Abs(a[i].z - b[i].z) > 0.001f || Mathf.Abs(a[i].y - b[i].y) > 0.001f
                     || Mathf.Abs(Mathf.DeltaAngle(a[i].angle, b[i].angle)) > 0.01f) return false;
             }
 
@@ -62,6 +72,14 @@ namespace VRoom
             _roomLabels = new List<RoomLabel>(s.rooms ?? new List<RoomLabel>());
             _infra = (s.infra ?? new List<InfraItem>()).ConvertAll(InfClone);
             _infraMode = s.infraMode;
+            _infraManual = s.infraManual;
+            _infraSig = s.infraSig ?? "";
+            _finFloor = s.finFloor ?? "";
+            _finWall = s.finWall ?? "";
+            _finCeiling = s.finCeiling ?? "";
+            _finTurn = s.finTurn == 0 ? 1 : s.finTurn;
+            _finRooms = s.finRooms.ConvertAll(CloneFinish);
+            _finWalls = s.finWalls.ConvertAll(CloneFinish);
             _infraSel = -1;
             _infraAdding = null;
             _infraBackup = null;

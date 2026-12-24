@@ -245,9 +245,12 @@ namespace VRoom
                 if (dir.sqrMagnitude > 1e-6f) mid += new Vector2(dir.y, dir.x).normalized * 24f * s;
                 if (!InnerEditable || !SizeShown(dir.magnitude, sel)) continue;   // other steps only show the walls
                 var lr = InnerLabel(cam, i, s);
-                Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.8f));
-                GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : new Color(0.85f, 0.88f, 1f);
-                GUI.Label(lr, dir.magnitude.ToString("0.00", CultureInfo.InvariantCulture), _planLabel);
+                if (!UnderMessage(lr))
+                {
+                    Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.8f));
+                    GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : new Color(0.85f, 0.88f, 1f);
+                    GUI.Label(lr, dir.magnitude.ToString("0.00", CultureInfo.InvariantCulture), _planLabel);
+                }
 
                 float es = 12f * s;
                 foreach (var p in new[] { a, b })
@@ -306,7 +309,7 @@ namespace VRoom
                     else if (Vector2.Distance(start, end) >= 0.2f)
                     {
                         PushUndo();
-                        _inner.Add(new Inner { x1 = start.x, z1 = start.y, x2 = end.x, z2 = end.y, height = InnerHeight, thickness = InnerThickness });
+                        _inner.Add(new Inner { x1 = start.x, z1 = start.y, x2 = end.x, z2 = end.y, height = InfTop(), thickness = InnerThickness });
                         _selInner = _inner.Count - 1;
                         _selected = -1;
                         FillSelectedInner();

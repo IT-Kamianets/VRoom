@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace VRoom
@@ -73,7 +74,9 @@ namespace VRoom
                 if (this == null) return;
 
                 var item = FindCatalogItem(query, out var instead);
-                if (item == null) { RemoteStatus = "error: У каталозі немає моделі за запитом «" + query + "»."; return; }
+                if (item == null) { RemoteStatus = "error: У каталозі немає моделі за запитом «" + query + "»." + RemoteAlike(query); return; }
+                bool hangs = RemoteHangs(item.Title);
+                if (hangs && string.IsNullOrWhiteSpace(near)) near = "біля стіни";   // a mirror or a wall cabinet has no place in the middle of a room
                 var note = instead == null ? "" : " («" + instead + "» у каталозі немає, тому поставлено найближче.)";
 
                 // Where it goes is decided before the model is loaded, so a wrong room name costs nothing.
@@ -92,6 +95,7 @@ namespace VRoom
                 string reason = "";
                 bool placed = false;
                 if (hasPoint) placed = FindSpot(piece, new Vector2(x, z), angle, out reason);
+                else if (hangs && RemoteHangAbove(piece, near, query, ref where)) placed = true;
                 else
                 {
                     bool isTable = TitleFits(item.Title, "стіл|table");
@@ -156,11 +160,13 @@ namespace VRoom
                     {
                         float tryYaw = hasAngle ? angle : target.yaw;
                         if (!hasAngle && isTable && target.hasWall) tryYaw = AlongWallYaw(piece, tryYaw, target.wall);   // a table by a window or a wall lies with its long side along it
+                        if (RemoteFlush(piece, target, tryYaw, roomIndex)) { placed = true; break; }
                         if (FindSpot(piece, target.point, tryYaw, out reason, roomIndex, 2))
                         {
-                            placed = true;
                             if (target.hasWall) SnapToWall(piece, target.wall);
                             if (target.hasWall2) { SnapToWall(piece, target.wall2); SnapToWall(piece, target.wall); }   // the first wall again: moving along the second may free the way
+                            if (RemoteShortOfWall(piece, target, near)) { reason = "Впритул до стіни не стати: заважають двері або інші меблі."; continue; }
+                            placed = true;
                             if (!target.hasWall && target.hasPull && !hasAngle) SnapToWall(piece, target.pull);
                             break;
                         }
@@ -180,6 +186,13 @@ namespace VRoom
 
                 // "по центру стіни", "посередині стіни": in the middle of the free stretch of the wall it stands at.
                 if (!hasPoint && RemoteHas(Fold(near), "центр", "середин", "посередин", "middle", "center") && RemoteHas(Fold(near), "стин", "стен", "wall", "вікн", "викн", "окн", "window")) RemoteCenterAlongWall(piece);
+                if (hangs && piece.transform.position.y < 0.05f && !RemoteHang(piece, new Vector2(piece.transform.position.x, piece.transform.position.z), null) && !hasPoint)
+                {
+                    _info.Remove(piece);
+                    Destroy(piece);
+                    RemoteStatus = "error: «" + item.Title + "» вішають на стіну, а поруч з цим місцем вільної стіни немає. Нічого не поставлено.";
+                    return;
+                }
 
                 PushUndo();
                 _furniture.Add(piece);
@@ -239,12 +252,14 @@ namespace VRoom
                 if (problem != null) { RemoteStatus = "error: " + problem; return; }
 
                 GameObject chosen = null;
-                for (int pass = 0; pass < 2 && chosen == null; pass++)
+                for (int step = 0; step < 4 && chosen == null; step++)
                 {
+                    bool exact = step < 2;   // the piece with the very name first, then a similar one
+                    int pass = step % 2;
                     for (int i = _furniture.Count - 1; i >= 0; i--)
                     {
                         var piece = _furniture[i];
-                        if (piece == null || !_info.TryGetValue(piece, out var info) || !TitleFits(info.Title, query)) continue;
+                        if (piece == null || !_info.TryGetValue(piece, out var info) || !(exact ? NamesExactly(info.Title, query) : TitleFits(info.Title, query))) continue;
                         int at = rooms ? RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) : -1;
                         if (fromIndex >= 0 && at != fromIndex) continue;
                         if (fromIndex < 0 && pass == 0 && toIndex >= 0 && at != toIndex) continue;   // first look in the target room
@@ -254,6 +269,14 @@ namespace VRoom
                 }
 
                 if (chosen == null) { RemoteStatus = "error: Серед меблів" + (fromIndex >= 0 ? " у кімнаті «" + NameOf(fromIndex) + "»" : "") + " немає «" + query + "»."; return; }
+
+                bool hangs = RemoteHangs(_info[chosen].Title);
+                if (hangs && !string.IsNullOrWhiteSpace(room) && string.IsNullOrWhiteSpace(near))
+                {
+                    near = "біля стіни";   // a mirror or a wall cabinet has no place in the middle of a room
+                    targets.Clear();
+                    PlanTargets(room, near, out toIndex, targets, out where, query);
+                }
 
                 var oldPosition = chosen.transform.position;
                 var oldRotation = chosen.transform.rotation;
@@ -268,15 +291,17 @@ namespace VRoom
                     placed = FindSpot(chosen, here, oldRotation.eulerAngles.y + extraTurn, out reason, RoomAtPoint(here), 6);
                     if (!placed) reason = "Після повороту меблі не вміщаються. " + reason;
                 }
+                else if (hangs && RemoteHangAbove(chosen, near, query, ref where)) placed = true;
                 else
                 {
                     foreach (var target in targets)
                         // A moved piece keeps the way it faces; it turns only when the user asked for a turn.
                         if (FindSpot(chosen, target.point, oldRotation.eulerAngles.y + extraTurn, out reason, toIndex, 2))
                         {
-                            placed = true;
                             if (target.hasWall) SnapToWall(chosen, target.wall);
                             if (target.hasWall2) { SnapToWall(chosen, target.wall2); SnapToWall(chosen, target.wall); }
+                            if (RemoteShortOfWall(chosen, target, near)) { reason = "Впритул до стіни не стати: заважають двері або інші меблі."; continue; }
+                            placed = true;
                             break;
                         }
                     if (!placed && !_remoteSideAsked && string.IsNullOrWhiteSpace(near)) placed = FindSpot(chosen, toIndex >= 0 ? _rooms[toIndex].point : Middle(), oldRotation.eulerAngles.y + extraTurn, out reason, toIndex, 40);
@@ -290,16 +315,43 @@ namespace VRoom
                 }
 
                 if (RemoteHas(Fold(near), "центр", "середин", "посередин", "middle", "center") && RemoteHas(Fold(near), "стин", "стен", "wall", "вікн", "викн", "окн", "window")) RemoteCenterAlongWall(chosen);
+                if ((oldPosition.y > 0.05f || hangs) && chosen.transform.position.y < 0.05f
+                    && !RemoteHang(chosen, new Vector2(chosen.transform.position.x, chosen.transform.position.z), null))
+                {
+                    // what hangs on a wall hangs on the new one too
+                    chosen.transform.SetPositionAndRotation(oldPosition, oldRotation);
+                    RemoteStatus = "error: «" + _info[chosen].Title + "» вішають на стіну, а поруч з цим місцем вільної стіни немає. Меблі лишились де були.";
+                    return;
+                }
 
                 var newPosition = chosen.transform.position;
                 float newYaw = chosen.transform.eulerAngles.y;
                 chosen.transform.SetPositionAndRotation(oldPosition, oldRotation);   // PushUndo remembers the old place
+
+                // "перемісти стілець у вітальню": the one of that room already stands there, so the user means the one of another room.
+                if (fromIndex < 0 && toIndex >= 0 && !hasTurn && !string.IsNullOrWhiteSpace(room) && (newPosition - oldPosition).sqrMagnitude < 0.02f)
+                    for (int i = _furniture.Count - 1; i >= 0; i--)
+                    {
+                        var other = _furniture[i];
+                        if (other == null || other == chosen || !_info.TryGetValue(other, out var oi) || !TitleFits(oi.Title, query)) continue;
+                        int at = RoomAtPoint(new Vector2(other.transform.position.x, other.transform.position.z));
+                        if (at < 0 || at == toIndex) continue;
+                        RemoteMoveAt(query, NameOf(at), room, near, turn, hasTurn);
+                        return;
+                    }
+
                 PushUndo();
                 chosen.transform.SetPositionAndRotation(newPosition, Quaternion.Euler(0f, newYaw, 0f));
                 Save();
                 _error = false;
                 _message = "Меблі переміщено командою з чату.";
-                RemoteStatus = "ok: «" + _info[chosen].Title + "» переміщено в точку (" + newPosition.x.ToString("0.00", CultureInfo.InvariantCulture) + ", " + newPosition.z.ToString("0.00", CultureInfo.InvariantCulture) + ")" + (where.Length > 0 ? ", " + where : "") + ".";
+                var place = "точку (" + newPosition.x.ToString("0.00", CultureInfo.InvariantCulture) + ", " + newPosition.z.ToString("0.00", CultureInfo.InvariantCulture) + ")";
+                float aside = (newPosition - oldPosition).magnitude;
+                if (turnOnly)
+                    RemoteStatus = "ok: «" + _info[chosen].Title + "» повернуто на " + turn.ToString("0", CultureInfo.InvariantCulture) + "°"
+                        + (aside < 0.1f ? " на місці." : ". На старому місці після повороту не вміщається, тому зсунуто на " + aside.ToString("0.0", CultureInfo.InvariantCulture) + " м у " + place + ".");
+                else
+                    RemoteStatus = "ok: «" + _info[chosen].Title + "» переміщено в " + place + (where.Length > 0 ? ", " + where : "") + ".";
                 Version++;
             }
             catch (Exception exception)
@@ -384,23 +436,31 @@ namespace VRoom
 
             // "видали все / усі меблі": the words mean every piece, not a name.
             bool everything = all && RemoteMeansEverything(query);
+            if (!everything) query = Regex.Replace(query, @"(^|\|)\s*(всі|усі|все|усе|all|все)\s+", "$1", RegexOptions.IgnoreCase);   // "всі столи" names the tables
             int removed = 0;
-            string lastTitle = "";
+            var titles = new List<string>();
+            bool InRoom(GameObject piece) => roomIndex < 0 || RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) == roomIndex;
+            // When a piece has the very name, only such pieces go: "видали тумбочку" must not take the washbasin cabinet.
+            bool exact = false;
+            foreach (var piece in _furniture)
+                if (piece != null && _info.TryGetValue(piece, out var pi) && NamesExactly(pi.Title, query) && InRoom(piece)) { exact = true; break; }
+
             for (int i = _furniture.Count - 1; i >= 0; i--)
             {
                 var piece = _furniture[i];
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
-                if (!everything && !TitleFits(info.Title, query)) continue;
-                if (roomIndex >= 0 && RoomAtPoint(new Vector2(piece.transform.position.x, piece.transform.position.z)) != roomIndex) continue;
-                lastTitle = info.Title;
-                DeleteFurniture(piece);
+                if (!everything && !(exact ? NamesExactly(info.Title, query) : TitleFits(info.Title, query))) continue;
+                if (!InRoom(piece)) continue;
+                if (!titles.Contains("«" + info.Title + "»")) titles.Add("«" + info.Title + "»");
+                DeleteFurniture(piece, removed == 0);   // "видали всі столи" is one step to undo
                 removed++;
                 if (!all) break;
             }
 
             if (removed > 0)
             {
-                RemoteStatus = removed == 1 ? "ok: «" + lastTitle + "» видалено." : "ok: Видалено «" + lastTitle + "»: " + removed + " шт.";
+                if (removed > 1) _message = "Видалено меблів: " + removed + ".";
+                RemoteStatus = removed == 1 ? "ok: " + titles[0] + " видалено." : "ok: Видалено " + removed + " шт.: " + string.Join(", ", titles) + ".";
                 return;
             }
 
@@ -565,7 +625,7 @@ namespace VRoom
                     var newPosition = piece.transform.position;
                     var newRotation = piece.transform.rotation;
                     piece.transform.SetPositionAndRotation(oldPosition, oldRotation);   // PushUndo remembers the old place
-                    PushUndo();
+                    if (fixedCount == 0) PushUndo();   // the whole command is one step
                     piece.transform.SetPositionAndRotation(newPosition, newRotation);
                     fixedCount++;
                     lastTitle = info.Title;
@@ -641,10 +701,63 @@ namespace VRoom
             foreach (var word in (query ?? "").Split('|'))
             {
                 var w = word.Trim().ToLowerInvariant();
+                // "тумба під телевізор" is the TV stand of the catalog, not any stand and not a television.
+                w = System.Text.RegularExpressions.Regex.Replace(w, @"(тумб\w*|подставк\w*|підставк\w*)\s+(під|для|под)\s+(телев\w*|телик\w*|телік\w*|тв|tv)|tv\s+stand", "тв тумба");
                 if (w.Length > 0) list.Add(w);
             }
 
             return list.ToArray();
+        }
+
+        // Pieces that hang on a wall and do not stand on the floor.
+        static bool RemoteHangs(string title) => RemoteHas(Fold(title), "дзеркал", "зеркал", "mirror", "настінн");
+
+        // Hangs the piece on the wall nearest to the point: at 1.4 m, or above the piece that stands there. False: it stays as it was.
+        bool RemoteHang(GameObject piece, Vector2 at, GameObject above)
+        {
+            if (!_info.TryGetValue(piece, out var info)) return false;
+            var position = piece.transform.position;
+            var rotation = piece.transform.rotation;
+            if (WallSnap(piece, at, out var spot, out var yaw))
+            {
+                float low = above != null ? RemoteBounds(above).max.y + 0.1f : 0f;
+                float height = Mathf.Clamp(Mathf.Max(1.4f, low), 0f, Mathf.Max(0f, 2.5f - info.Local.size.y));
+                piece.transform.SetPositionAndRotation(new Vector3(spot.x, height, spot.y), Quaternion.Euler(0f, yaw, 0f));
+                if (CanStand(piece, out _) && ClearOfOpenings(piece, out _)) return true;
+            }
+
+            piece.transform.SetPositionAndRotation(position, rotation);
+            return false;
+        }
+
+        // "над умивальником": over a piece that already stands by a wall.
+        bool RemoteHangAbove(GameObject piece, string near, string query, ref string where)
+        {
+            if (!RemoteHas(Fold(near), "над", "above", "over")) return false;
+            var reference = RemoteReference(near, query);
+            if (reference == null) return false;
+            var center = RemoteBounds(reference).center;
+            if (!RemoteHang(piece, new Vector2(center.x, center.z), reference)) return false;
+            where = "над «" + _info[reference].Title + "»";
+            return true;
+        }
+
+        // What the catalog has of the same kind, for the answer that there is no such model ("біла шафа" → the wardrobes there are).
+        string RemoteAlike(string query)
+        {
+            var found = new List<string>();
+            foreach (var word in Fold(query).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var kind = BestKind(word);
+                if (!kind.HasValue) continue;
+                foreach (var item in _remoteCatalog)
+                    if (TitleHasWord(item.Title, kind.Value.Target, kind.Value.Extra) && !found.Contains("«" + item.Title + "»")) found.Add("«" + item.Title + "»");
+            }
+
+            if (found.Count > 6) found.RemoveRange(6, found.Count - 6);
+            // The answer goes to the agent: without the last sentence it promises to look again and stops there.
+            return found.Count > 0 ? " Є схожі: " + string.Join(", ", found) + ". Назвіть їх користувачу і запитайте, чи поставити."
+                : " Такої моделі у VRoom ще немає: скажіть про це користувачу, більше не шукайте.";
         }
 
         static bool Matches(string text, string[] words)
@@ -676,7 +789,8 @@ namespace VRoom
             new RemoteKind("ліжк", 2, null, "лижк", "кроват", "ліжк", "bed", "lizhk", "krovat"),
             new RemoteKind("шаф", 3, null, "шаф", "шкаф", "wardrobe", "closet", "cupboard", "shaf"),
             new RemoteKind("комод", 3, null, "комод", "dresser", "chest", "commode"),
-            new RemoteKind("тв", 0, null, "tv", "телев", "телик", "телік", "television"),
+            new RemoteKind("тв", 0, null, "tv", "тв"),
+            new RemoteKind("телевізор", 2, null, "телев", "телик", "телік", "television"),   // the television itself, not the stand under it
             new RemoteKind("тумб", 6, null, "тумб", "nightstand", "bedside", "tumb"),
             new RemoteKind("холодильник", 3, null, "холодил", "холодыл", "холодиль", "холодос", "fridge", "refrigerator", "holod"),
             new RemoteKind("плит", 2, null, "плит", "духовк", "stove", "cooker", "oven"),
@@ -773,14 +887,48 @@ namespace VRoom
         // Does this title fit the words of the query, with the same forgiveness as the catalog search?
         static bool TitleFits(string title, string query)
         {
+            if (NamesExactly(title, query)) return true;
             // The parts separated by | are alternatives; the words inside a part ("обідній стіл") must all fit.
             foreach (var part in Words(query))
+                if (PhraseFits(title, Fold(part).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))) return true;
+            return false;
+        }
+
+        static bool PhraseFits(string title, string[] words)
+        {
+            if (words.Length == 0) return false;
+            bool coffee = false;   // "журнальний стіл", "coffee table": the title calls it "столик"
+            foreach (var w in words) if (BestKind(w)?.Target == "журнальн") coffee = true;
+            foreach (var w in words)
+                if (!TitleFitsWord(title, w) && !(coffee && BestKind(w)?.Target == "стіл" && TitleHasWord(title, "столик", 2))) return false;
+            return true;
+        }
+
+        // The word without its ending, so "столика" is "столик" and "обіднього" is "обідній".
+        static string RemoteStem(string w)
+        {
+            foreach (var ending in new[] { "ого", "ому", "ими", "ою", "ею", "ом", "ий", "им", "их", "а", "е", "и", "о", "у", "ю", "я", "й" })
+                if (w.Length - ending.Length >= 3 && w.EndsWith(ending, StringComparison.Ordinal)) return w.Substring(0, w.Length - ending.Length);
+            return w;
+        }
+
+        // How many words of the phrase stand in the title as they are (in any form).
+        static int RemoteSameWords(string title, string[] words)
+        {
+            var stems = new HashSet<string>();
+            foreach (var token in Fold(title).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) stems.Add(RemoteStem(token));
+            int same = 0;
+            foreach (var w in words) if (stems.Contains(RemoteStem(w))) same++;
+            return same;
+        }
+
+        // The title has the very words the user said: "тумбочка" is a nightstand before it is any other "тумба", "столик" is not a "стіл".
+        static bool NamesExactly(string title, string query)
+        {
+            foreach (var part in Words(query))
             {
-                var parts = Fold(part).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length == 0) continue;
-                bool all = true;
-                foreach (var w in parts) if (!TitleFitsWord(title, w)) { all = false; break; }
-                if (all) return true;
+                var words = Fold(part).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (words.Length > 0 && RemoteSameWords(title, words) == words.Length) return true;
             }
 
             return false;
@@ -831,6 +979,12 @@ namespace VRoom
                 foreach (var item in _remoteCatalog)
                     if (Fold(item.Title).Contains("мийк")) return item;
 
+            // 0a. The very name ("тумбочка", "журнальний столик"). A plain "стіл" is chosen below: it is the dining table.
+            foreach (var part in words)
+                if (Fold(part).Trim() != "стил")
+                    foreach (var item in _remoteCatalog)
+                        if (NamesExactly(item.Title, part)) return item;
+
             // 0b. A name of several words ("кухонна тумбочка"): the title that fits ALL its words wins over one that fits only the first.
             foreach (var part in words)
             {
@@ -838,9 +992,7 @@ namespace VRoom
                 if (tokens.Length < 2) continue;
                 foreach (var item in _remoteCatalog)
                 {
-                    bool all = true;
-                    foreach (var token in tokens) if (!TitleFitsWord(item.Title, token)) { all = false; break; }
-                    if (all) return item;
+                    if (PhraseFits(item.Title, tokens)) return item;
                 }
             }
 
@@ -985,6 +1137,34 @@ namespace VRoom
             }
         }
 
+        // Straight against the wall, its back to it: a narrow free place (between a bath and a door) is missed by the coarse search.
+        bool RemoteFlush(GameObject piece, RemoteTarget target, float yaw, int room)
+        {
+            if (!target.hasWall || target.hasWall2) return false;
+            var at = target.point - target.wall * 0.35f;
+            if (!WallSnap(piece, at, out var spot, out var wallYaw) || Mathf.Abs(Mathf.DeltaAngle(wallYaw, yaw)) > 1f) return false;
+            if (room >= 0 && RoomAtPoint(spot) != room) return false;
+            piece.transform.SetPositionAndRotation(new Vector3(spot.x, 0f, spot.y), Quaternion.Euler(0f, wallYaw, 0f));
+            return CanStand(piece, out _) && ClearOfOpenings(piece, out _);
+        }
+
+        // Pushed to the wall, the piece stopped before it, at another piece (a bath) or at the swing of a door: this is not a place by
+        // the wall. By a window a tall piece may stay a little away from the glass.
+        bool RemoteShortOfWall(GameObject piece, RemoteTarget target, string near)
+        {
+            bool byWindow = RemoteHas(Fold(near), "викн", "окн", "window", "окон");
+            bool Short(Vector2 inward)
+            {
+                var was = piece.transform.position;
+                piece.transform.position = was - new Vector3(inward.x, 0f, inward.y) * 0.1f;
+                bool free = CanStand(piece, out var why);
+                piece.transform.position = was;
+                return free ? !byWindow : why == PieceInTheWay;
+            }
+
+            return (target.hasWall && Short(target.wall)) || (target.hasWall2 && Short(target.wall2));
+        }
+
         // Other names for the rooms (any spelling, Russian, English): the beginnings of the words, folded like Fold does.
         static readonly string[][] RemoteRoomNames =
         {
@@ -1041,7 +1221,8 @@ namespace VRoom
         // excludeQuery (the one being placed or moved) are not taken.
         GameObject RemoteReference(string near, string excludeQuery)
         {
-            foreach (var w in Fold(near).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            var said = Array.FindAll(Fold(near).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries), w => w != "биля");   // "біля" without its ending looks like "Білий" of a title
+            foreach (var w in said)
             {
                 if (w.Length < 3) continue;
                 // "біля раковини / мийки": the kitchen cabinet with a sink stands in the scene under another name.
@@ -1050,14 +1231,21 @@ namespace VRoom
                         if (_furniture[i] != null && _info.TryGetValue(_furniture[i], out var sinkInfo) && Fold(sinkInfo.Title).Contains("мийк")) return _furniture[i];
                 var kind = BestKind(w);
                 if (!kind.HasValue) continue;
+                // Of several tables "біля обіднього столу" is the one whose title has the most of the words said.
+                GameObject reference = null;
+                int most = -1;
                 for (int i = _furniture.Count - 1; i >= 0; i--)
                 {
                     var piece = _furniture[i];
                     if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
-                    if (!TitleHasWord(info.Title, kind.Value.Target, kind.Value.Extra)) continue;
+                    int same = RemoteSameWords(info.Title, said);
+                    if (same <= most || !(TitleHasWord(info.Title, kind.Value.Target, kind.Value.Extra) || NamesExactly(info.Title, w))) continue;
                     if (!string.IsNullOrWhiteSpace(excludeQuery) && TitleFits(info.Title, excludeQuery)) continue;
-                    return piece;
+                    reference = piece;
+                    most = same;
                 }
+
+                if (reference != null) return reference;
             }
 
             return null;

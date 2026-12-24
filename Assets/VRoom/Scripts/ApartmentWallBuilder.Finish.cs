@@ -46,6 +46,7 @@ namespace VRoom
         public void FinishApplyWall(string id)
         {
             if (!FinishWallSet) return;
+            PushUndo();
             _finWalls.RemoveAll(w => Vector2.Distance(new Vector2(w.x, w.z), _finWallP) < 0.15f && Vector2.Dot(new Vector2(w.nx, w.nz), _finWallN) > 0.9f);
             _finWalls.Add(new WallFinish { x = _finWallP.x, z = _finWallP.y, nx = _finWallN.x, nz = _finWallN.y, id = string.IsNullOrEmpty(id) ? "none" : id });
             DestroyFinishes();
@@ -100,6 +101,7 @@ namespace VRoom
 
         public void FinishSetTurn(int turn, int room)
         {
+            PushUndo();
             if (room < 0) { _finTurn = turn; foreach (var f in _finRooms) f.turn = 0; }
             else
             {
@@ -156,6 +158,7 @@ namespace VRoom
         public void FinishApply(string surface, string id, List<int> rooms)
         {
             id = id ?? "";
+            PushUndo();
             if (surface == FinishCatalog.Wall)
             {
                 if (rooms == null) _finWalls.Clear();
@@ -329,7 +332,23 @@ namespace VRoom
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", it.gloss);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
             TwoSided(m);
+            if (it.id.StartsWith("w-", System.StringComparison.Ordinal)) Glow(m, 0.2f);   // on the side away from the sun the same paint must not look like another colour
             _finishMaterials[it.id] = m;
+            return m;
+        }
+
+        // The sun never reaches a ceiling, so a white one looked dark grey from inside: it glows a little with its own colour,
+        // as the light that the walls and the floor throw back would show it.
+        static Material LitFromBelow(Material m) => Glow(m, 0.5f);
+
+        static Material Glow(Material m, float share)
+        {
+            if (!m.HasProperty("_EmissionColor")) return m;
+            m.EnableKeyword("_EMISSION");
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            m.SetColor("_EmissionColor", m.color * share);
+            if (m.mainTexture != null) m.SetTexture("_EmissionMap", m.mainTexture);
+            m.SetTextureScale("_EmissionMap", m.mainTextureScale);
             return m;
         }
 
@@ -384,7 +403,7 @@ namespace VRoom
             }
 
             // floor and ceiling: the free cells of the room grid, in runs along a row
-            float e = _gCell * 0.6f;   // a little over the edge, so no gap is left against the walls
+            float e = Mathf.Min(_gCell * 1.05f, 0.105f);   // over the edge and under the walls, so no gap is left along them
             for (int j = 0; j < _gNy; j++)
             {
                 int i = 0;
@@ -414,6 +433,24 @@ namespace VRoom
                     i = i1 + 1;
                 }
             }
+            // the floor in the doorways: every room's covering runs to the middle of the wall
+            foreach (var d in _iDoors)
+            {
+                if (d.window) continue;
+                for (int side = 0; side < 2; side++)
+                {
+                    int room = side == 0 ? d.ra : d.rb;
+                    if (room < 0 || floors[room] == null) continue;
+                    var into = (side == 0 ? d.n : -d.n) * (d.exterior ? thickness * 0.5f + 0.04f : 0.14f);
+                    var along = d.dir * (d.width * 0.5f);
+                    var c = new[] { d.mid - along, d.mid - along + into, d.mid + along + into, d.mid + along };
+                    float sc = floorItems[room].scale;
+                    Vector3 At(int k) => new Vector3(c[k].x, 0.0195f, c[k].y);
+                    Vector2 Uv(int k) => FinishUv(c[k], dirs[room], turns[room], sc);
+                    floors[room].Quad(At(0), At(1), At(2), At(3), Vector3.up, Uv(0), Uv(1), Uv(2), Uv(3));
+                }
+            }
+
             for (int r = 0; r < nr; r++)
             {
                 if (floors[r] != null && floors[r].v.Count > 0) FinishObject(_finishRoot.transform, "Floor " + r, floors[r], floorItems[r]);
@@ -428,7 +465,11 @@ namespace VRoom
                         ghost.color = new Color(1f, 1f, 1f, 0.8f);
                         shown.GetComponent<MeshRenderer>().sharedMaterial = ghost;
                     }
-                    else if (_finishCeilingRoot != null) FinishObject(_finishCeilingRoot.transform, "Ceiling " + r, ceilings[r], ceilItems[r]);
+                    else if (_finishCeilingRoot != null)
+                    {
+                        var made = FinishObject(_finishCeilingRoot.transform, "Ceiling " + r, ceilings[r], ceilItems[r]).GetComponent<MeshRenderer>();
+                        made.sharedMaterial = LitFromBelow(new Material(made.sharedMaterial));
+                    }
                 }
             }
 
@@ -457,9 +498,16 @@ namespace VRoom
             Material strip = null;
             foreach (var d in _iDoors)
             {
-                if (d.window || d.ra < 0 || d.rb < 0 || d.ra == d.rb) continue;
-                string fa = floorItems[d.ra] != null ? floorItems[d.ra].id : "", fb = floorItems[d.rb] != null ? floorItems[d.rb].id : "";
-                if (fa == fb) continue;
+                if (d.window) continue;
+                bool entry = d.exterior && (d.ra < 0) != (d.rb < 0);   // the way in from outside: the sill covers the whole wall
+                if (entry) { if (floorItems[Mathf.Max(d.ra, d.rb)] == null) continue; }
+                else
+                {
+                    if (d.ra < 0 || d.rb < 0 || d.ra == d.rb) continue;
+                    string fa = floorItems[d.ra] != null ? floorItems[d.ra].id : "", fb = floorItems[d.rb] != null ? floorItems[d.rb].id : "";
+                    if (fa == fb) continue;
+                }
+
                 if (strip == null)
                 {
                     strip = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard")) { color = new Color(0.78f, 0.77f, 0.74f) };
@@ -474,7 +522,7 @@ namespace VRoom
                 bar.transform.SetParent(_finishRoot.transform, false);
                 var along = new Vector3(d.dir.x, 0f, d.dir.y);
                 var across = new Vector3(d.n.x, 0f, d.n.y);
-                float depth = 0.12f;
+                float depth = entry ? thickness : 0.12f;
                 bar.transform.position = new Vector3(d.mid.x, 0.015f, d.mid.y);
                 bar.transform.rotation = Quaternion.LookRotation(across.sqrMagnitude > 1e-6f ? across : Vector3.forward, Vector3.up);
                 bar.transform.localScale = new Vector3(Mathf.Max(0.5f, d.width), 0.03f, depth);
@@ -556,13 +604,31 @@ namespace VRoom
                     if (hitIndex >= 0) items[group[hitIndex]] = w.id == "none" ? null : FinishCatalog.Find(w.id);
                 }
 
+                // how far the strip goes to one side of its middle: the last strip of a wall reaches the wall in the corner
+                float Side(int i, float sign)
+                {
+                    float plain = _gCell * 0.8f;
+                    var dir = new Vector2(-normals[i].y, normals[i].x) * sign;
+                    for (int j = 0; j < count; j++)
+                    {
+                        if (j == i || group[j] != group[i]) continue;
+                        float along = Vector2.Dot(faces[j] - faces[i], dir);
+                        if (along > 0.01f && along < _gCell * 1.6f) return plain;
+                    }
+
+                    var from = faces[i] + normals[i] * 0.03f;
+                    for (float s = plain; s <= plain + 0.25f; s += 0.01f)
+                        if (InWall(from + dir * s)) return s;
+                    return plain;
+                }
+
                 var accs = new Dictionary<FinishItem, MeshAcc>();
                 for (int i = 0; i < count; i++)
                 {
                     var item = items[group[i]];
                     if (item == null) continue;
                     if (!accs.TryGetValue(item, out var acc)) accs[item] = acc = new MeshAcc();
-                    WallStripFace(acc, faces[i], normals[i], top, item.scale, 0.004f);
+                    WallStripFace(acc, faces[i], normals[i], WallTopAt(faces[i], top), item.scale, 0.004f, Side(i, -1f), Side(i, 1f));
                 }
 
                 foreach (var pair in accs) if (pair.Value.v.Count > 0) FinishObject(_finishRoot.transform, "Walls " + r, pair.Value, pair.Key);
@@ -573,7 +639,7 @@ namespace VRoom
                     if (sel >= 0)
                     {
                         var hl = new MeshAcc();
-                        for (int i = 0; i < count; i++) if (group[i] == group[sel]) WallStripFace(hl, faces[i], normals[i], top, 1f, 0.01f);
+                        for (int i = 0; i < count; i++) if (group[i] == group[sel]) WallStripFace(hl, faces[i], normals[i], WallTopAt(faces[i], top), 1f, 0.01f, Side(i, -1f), Side(i, 1f));
                         MakeHighlight(hl);
                     }
                 }
@@ -597,39 +663,92 @@ namespace VRoom
             return s >= 0 && s < _gFillRoom.Length ? _gFillRoom[s] : -1;
         }
 
-        // one vertical strip on the surface of the wall nearest to a point of the room, from the floor to the top, with the openings left out
-        void WallStripFace(MeshAcc acc, Vector2 face, Vector2 normal, float top, float scale, float lift)
+        bool InWall(Vector2 p)
         {
-            var tangent = new Vector2(-normal.y, normal.x);
-            float hw = _gCell * 0.8f;
-            var spans = new List<Vector2> { new Vector2(0f, top - 0.01f) };
-            foreach (var d in _iDoors)
+            var pts = Points();
+            for (int i = 0; i + 1 < pts.Count && i < _walls.Count; i++)
+                if (DistanceToSegment(p, pts[i], pts[i + 1]) <= thickness * 0.5f) return true;
+            foreach (var w in _inner)
             {
-                float len = Vector2.Distance(d.a, d.b);
-                float along = Vector2.Dot(face - d.a, d.dir);
-                float lateral = Mathf.Abs(Vector2.Dot(face - d.a, d.n));
-                if (lateral > thickness * 0.5f + 0.25f || along < 0f || along > len) continue;
-                float lo = d.window ? d.sill : 0f, hi = d.window ? d.sill + d.height : Mathf.Max(d.height, 2f);
-                var cut = new List<Vector2>();
-                foreach (var sp in spans)
-                {
-                    if (hi <= sp.x || lo >= sp.y) { cut.Add(sp); continue; }
-                    if (lo > sp.x) cut.Add(new Vector2(sp.x, lo));
-                    if (hi < sp.y) cut.Add(new Vector2(hi, sp.y));
-                }
-
-                spans = cut;
+                InnerEnds(w, out var a, out var b);
+                if (DistanceToSegment(p, a, b) <= w.thickness * 0.5f) return true;
             }
 
+            return false;
+        }
+
+        // how high the wall with this surface is: a low wall (a balcony parapet, a partition) is covered only to its own top
+        float WallTopAt(Vector2 face, float top)
+        {
+            float best = 0.05f, found = top;
+            var pts = Points();
+            for (int i = 0; i + 1 < pts.Count && i < _walls.Count; i++)
+            {
+                float d = Mathf.Abs(DistanceToSegment(face, pts[i], pts[i + 1]) - thickness * 0.5f);
+                if (d < best) { best = d; found = _walls[i].height; }
+            }
+
+            foreach (var w in _inner)
+            {
+                float d = Mathf.Abs(DistanceToSegment(face, new Vector2(w.x1, w.z1), new Vector2(w.x2, w.z2)) - Mathf.Max(w.thickness, 0.05f) * 0.5f);
+                if (d < best) { best = d; found = w.height; }
+            }
+
+            return found;
+        }
+
+        // one vertical strip on the surface of the wall nearest to a point of the room, from the floor to the top, with the openings left out
+        void WallStripFace(MeshAcc acc, Vector2 face, Vector2 normal, float top, float scale, float lift, float left, float right)
+        {
+            var tangent = new Vector2(-normal.y, normal.x);
             var n3 = new Vector3(normal.x, 0f, normal.y);
             var origin = new Vector3(face.x, 0f, face.y) + n3 * lift;
             var t3 = new Vector3(tangent.x, 0f, tangent.y);
-            float u0 = Vector2.Dot(face, tangent) - hw, u1 = u0 + 2f * hw;
-            foreach (var sp in spans)
+            float u = Vector2.Dot(face, tangent);
+
+            // the strip is cut at the very edge of a door or a window that ends inside it
+            var cuts = new List<float> { -left, right };
+            foreach (var d in _iDoors)
             {
-                if (sp.y - sp.x < 0.01f) continue;
-                acc.Quad(origin - t3 * hw + Vector3.up * sp.x, origin + t3 * hw + Vector3.up * sp.x, origin + t3 * hw + Vector3.up * sp.y, origin - t3 * hw + Vector3.up * sp.y, n3,
-                    new Vector2(u0, sp.x) / scale, new Vector2(u1, sp.x) / scale, new Vector2(u1, sp.y) / scale, new Vector2(u0, sp.y) / scale);
+                if (Mathf.Abs(Vector2.Dot(face - d.a, d.n)) > thickness * 0.5f + 0.25f || Mathf.Abs(Vector2.Dot(d.n, normal)) < 0.9f) continue;
+                foreach (var end in new[] { d.a, d.b })
+                {
+                    float s = Vector2.Dot(end - face, tangent);
+                    if (s > -left + 0.002f && s < right - 0.002f) cuts.Add(s);
+                }
+            }
+
+            cuts.Sort();
+            for (int c = 0; c + 1 < cuts.Count; c++)
+            {
+                float s0 = cuts[c], s1 = cuts[c + 1];
+                if (s1 - s0 < 0.001f) continue;
+                var middle = face + tangent * ((s0 + s1) * 0.5f);
+                var spans = new List<Vector2> { new Vector2(0f, top - 0.01f) };
+                foreach (var d in _iDoors)
+                {
+                    float len = Vector2.Distance(d.a, d.b);
+                    float along = Vector2.Dot(middle - d.a, d.dir);
+                    float lateral = Mathf.Abs(Vector2.Dot(middle - d.a, d.n));
+                    if (lateral > thickness * 0.5f + 0.25f || along < 0f || along > len) continue;
+                    float lo = d.window ? d.sill : 0f, hi = d.window ? d.sill + d.height : Mathf.Max(d.height, 2f);
+                    var cut = new List<Vector2>();
+                    foreach (var sp in spans)
+                    {
+                        if (hi <= sp.x || lo >= sp.y) { cut.Add(sp); continue; }
+                        if (lo > sp.x) cut.Add(new Vector2(sp.x, lo));
+                        if (hi < sp.y) cut.Add(new Vector2(hi, sp.y));
+                    }
+
+                    spans = cut;
+                }
+
+                foreach (var sp in spans)
+                {
+                    if (sp.y - sp.x < 0.01f) continue;
+                    acc.Quad(origin + t3 * s0 + Vector3.up * sp.x, origin + t3 * s1 + Vector3.up * sp.x, origin + t3 * s1 + Vector3.up * sp.y, origin + t3 * s0 + Vector3.up * sp.y, n3,
+                        new Vector2(u + s0, sp.x) / scale, new Vector2(u + s1, sp.x) / scale, new Vector2(u + s1, sp.y) / scale, new Vector2(u + s0, sp.y) / scale);
+                }
             }
         }
     }

@@ -110,13 +110,25 @@ namespace VRoom
 
         static RoomKind KindOfRoom(string name)
         {
-            var n = (name ?? "").ToLowerInvariant();
-            if (n.Contains("кухн")) return RoomKind.Kitchen;
-            if (n.Contains("ван") || n.Contains("санвуз") || n.Contains("туалет") || n.Contains("душ") || n.Contains("wc") || n.Contains("убор")) return RoomKind.Bath;
-            if (n.Contains("балкон") || n.Contains("лоджі") || n.Contains("терас")) return RoomKind.Balcony;
-            if (n.Contains("коридор") || n.Contains("перед") || n.Contains("хол") || n.Contains("прихож") || n.Contains("тамбур")) return RoomKind.Hall;
+            if (HasWord(name, "кухн", "кухон", "студі")) return RoomKind.Kitchen;
+            if (HasWord(name, "ван", "санвуз", "туалет", "душ", "wc", "убор", "вбирал", "с/в")) return RoomKind.Bath;
+            if (HasWord(name, "балкон", "лоджі", "терас")) return RoomKind.Balcony;
+            if (HasWord(name, "коридор", "перед", "хол", "прихож", "тамбур")) return RoomKind.Hall;
             return RoomKind.Room;
         }
+
+        /// <summary>Does a word of the room's name begin with one of these? (Only the beginning counts: "Кімната Івана" is not a bathroom.)</summary>
+        static bool HasWord(string name, params string[] stems)
+        {
+            foreach (var word in (name ?? "").ToLowerInvariant().Split(' ', '-', ',', '.', '+', '(', ')'))
+                foreach (var stem in stems) if (word.StartsWith(stem, System.StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        static bool HasToilet(string name) => HasWord(name, "санвуз", "туалет", "wc", "убор", "вбирал", "с/в");
+
+        // a kitchen that is a living room too: it needs sockets low on the walls as well as over the worktop
+        static bool KitchenLiving(string name) => HasWord(name, "студі", "вітал", "гостин", "їдал");
 
         static bool IsBedroom(string name)
         {
@@ -137,7 +149,7 @@ namespace VRoom
             foreach (var w in _walls)
             {
                 sb.Append(Fx(w.width)).Append(',').Append(Fx(w.height)).Append(',').Append(Fx(w.angle)).Append('[');
-                if (w.openings != null) foreach (var o in w.openings) sb.Append(Fx(o.pos)).Append(',').Append(Fx(o.width)).Append(',').Append(Fx(o.sill)).Append(',').Append(Fx(o.height)).Append(o.window ? 'w' : 'd').Append(o.hingeEnd ? 'h' : '-').Append(';');
+                if (w.openings != null) foreach (var o in w.openings) sb.Append(Fx(o.pos)).Append(',').Append(Fx(o.width)).Append(',').Append(Fx(o.sill)).Append(',').Append(Fx(o.height)).Append(o.window ? 'w' : 'd').Append(o.hingeEnd ? 'h' : '-').Append(o.swingBack ? 'b' : '-').Append(';');
                 sb.Append(']');
             }
 
@@ -145,7 +157,7 @@ namespace VRoom
             foreach (var w in _inner)
             {
                 sb.Append(Fx(w.x1)).Append(',').Append(Fx(w.z1)).Append(',').Append(Fx(w.x2)).Append(',').Append(Fx(w.z2)).Append(',').Append(Fx(w.thickness)).Append('[');
-                if (w.openings != null) foreach (var o in w.openings) sb.Append(Fx(o.pos)).Append(',').Append(Fx(o.width)).Append(',').Append(Fx(o.sill)).Append(',').Append(Fx(o.height)).Append(o.window ? 'w' : 'd').Append(o.hingeEnd ? 'h' : '-').Append(';');
+                if (w.openings != null) foreach (var o in w.openings) sb.Append(Fx(o.pos)).Append(',').Append(Fx(o.width)).Append(',').Append(Fx(o.sill)).Append(',').Append(Fx(o.height)).Append(o.window ? 'w' : 'd').Append(o.hingeEnd ? 'h' : '-').Append(o.swingBack ? 'b' : '-').Append(';');
                 sb.Append(']');
             }
 
@@ -175,6 +187,7 @@ namespace VRoom
             bool first = _infraSig.Length == 0;
             _infraSig = sig;
             _infraMode = 1;
+            if (!_infraManual && !first) foreach (var it in _infra) if (it.gang > 1) { _infraManual = true; break; }   // double and triple sockets were chosen by the person
             if (_infraManual && _infra.Count > 0 && !first)
             {
                 _repairInfra = true;   // the person's own places stay; only what the new plan blocks is moved
@@ -203,7 +216,7 @@ namespace VRoom
         sealed class InfraDoor
         {
             public Vector2 a, b, mid, dir, n;
-            public bool window, exterior, hingeB;   // hingeB: the hinge is at the b end of the opening
+            public bool window, exterior, hingeB, swingBack;   // hingeB: the hinge is at the b end of the opening; swingBack: the leaf opens against n
             public float width, sill, height;
             public int ra, rb;
         }
@@ -284,7 +297,7 @@ namespace VRoom
                         var normal = new Vector2(-dir.y, dir.x);
                         foreach (var op in OpsOf(wk, w))
                         {
-                            var d = new InfraDoor { window = op.window, width = op.width, hingeB = op.hingeEnd, sill = op.window ? op.sill : 0f, height = op.window ? op.height : Mathf.Max(op.height, 2.0f), dir = dir, n = normal, exterior = wk == 1 };
+                            var d = new InfraDoor { window = op.window, width = op.width, hingeB = op.hingeEnd, swingBack = op.swingBack, sill = op.window ? op.sill : 0f, height = op.window ? op.height : Mathf.Max(op.height, 2.0f), dir = dir, n = normal, exterior = wk == 1 };
                             d.a = a + dir * (op.pos - op.width * 0.5f);
                             d.b = a + dir * (op.pos + op.width * 0.5f);
                             d.mid = (d.a + d.b) * 0.5f;
@@ -329,13 +342,15 @@ namespace VRoom
         }
 
         // The place a door leaf sweeps when it opens: a circle round the hinge as wide as the door. A socket or a switch there is hidden
-        // behind the open leaf (also on the wall at right angles to the door), so such places are not used.
+        // behind the open leaf (also on the wall at right angles to the door), so such places are not used. Only the side the door opens to
+        // counts: on the other side of the wall the leaf is never in the way.
         bool InfLeafZone(Vector2 p)
         {
             foreach (var d in _iDoors)
             {
                 if (d.window) continue;
                 var hinge = d.hingeB ? d.b : d.a;
+                if (Vector2.Dot(p - hinge, d.swingBack ? -d.n : d.n) < -0.02f) continue;
                 if (Vector2.Distance(p, hinge) < Vector2.Distance(d.a, d.b) + 0.15f) return true;
             }
 
@@ -527,6 +542,29 @@ namespace VRoom
             return it;
         }
 
+        /// <summary>The height of the ceiling: the top of the highest exterior wall. Lamps, risers, ducts and cables follow it.</summary>
+        float InfTop()
+        {
+            float top = 0f;
+            foreach (var w in _walls) top = Mathf.Max(top, w.height);
+            return top < 1f ? InnerHeight : top;
+        }
+
+        const float InfOldLampH = 2.62f;   // lamps of the projects saved before the height followed the ceiling
+
+        float InfLampH(InfraItem it) => Mathf.Abs(it.h - InfOldLampH) < 0.005f ? InfTop() - 0.02f : Mathf.Min(it.h, InfTop() - 0.02f);
+
+        /// <summary>The room a window heats and lights: the one inside, for a window to the street and for a window to a balcony alike (-1 = none).</summary>
+        int InfWindowRoom(InfraDoor d, out Vector2 inward)
+        {
+            inward = d.n;
+            if (!d.window) return -1;
+            bool a = d.ra >= 0 && _iKind[d.ra] != RoomKind.Balcony, b = d.rb >= 0 && _iKind[d.rb] != RoomKind.Balcony;
+            if (a == b) return -1;   // between two rooms, or out of a balcony
+            if (b) inward = -d.n;
+            return a ? d.ra : d.rb;
+        }
+
         // ---------------------------------------------------------------- laying out
 
         void GenerateInfra()
@@ -541,16 +579,34 @@ namespace VRoom
             var doors = _iDoors;
             var warn = new List<string>();
             float NEG = float.NegativeInfinity;
+            float top = InfTop();
             int nSockets = 0, nLamps = 0, nSwitches = 0, nRadiators = 0, nVents = 0, nWater = 0, nLow = 0;
 
             var used = new List<Vector2>[nr];
-            for (int r = 0; r < nr; r++) used[r] = new List<Vector2>();
+            var corners = new List<Vector2>[nr];
+            for (int r = 0; r < nr; r++)
+            {
+                used[r] = new List<Vector2>();
+                corners[r] = new List<Vector2>();
+                foreach (var s in spots[r]) if (s.corner) corners[r].Add(s.p);
+            }
+
             float DUsed(int r, Vector2 p)
             {
                 float m = 3f;
                 foreach (var u in used[r]) m = Mathf.Min(m, Vector2.Distance(u, p));
                 return m;
             }
+
+            float DCorner(int r, Vector2 p)
+            {
+                float m = 9f;
+                foreach (var c in corners[r]) m = Mathf.Min(m, Vector2.Distance(c, p));
+                return m;
+            }
+
+            // how much a place in a corner costs: nothing can be used there comfortably, so it is taken only when nothing else is free
+            float CornerCost(int r, InfraSpot s, float free) => s.corner || DCorner(r, s.p) < free ? 2f : 0f;
 
             bool Pick(int room, out InfraSpot best, System.Func<InfraSpot, float> score)
             {
@@ -568,15 +624,61 @@ namespace VRoom
                 return ok;
             }
 
+            // the same, trying the distances one after another: the first is how it should be, the last is the least that is still allowed
+            bool PickStep(int room, float[] gaps, out InfraSpot best, System.Func<InfraSpot, float, float> score)
+            {
+                best = default;
+                foreach (float gap in gaps)
+                {
+                    float g = gap;
+                    if (Pick(room, out best, s => score(s, g))) return true;
+                }
+
+                return false;
+            }
+
+            bool SameWall(InfraSpot a, InfraSpot b) => Vector2.Dot(a.n, b.n) > 0.9f && Mathf.Abs(Vector2.Dot(a.p - b.p, a.n)) < 0.2f;
+
+            // ---- the radiators: under every window of a heated room; their places are known first, so nothing else is put behind them
+            var rads = new List<(int room, Vector2 p, Vector2 n, float w, float h)>();
+            for (int di = 0; di < doors.Count; di++)
+            {
+                var d = doors[di];
+                int r = InfWindowRoom(d, out var inward);
+                if (r < 0) continue;
+                float width = Mathf.Clamp(d.width * 0.75f, 0.5f, 1.6f);
+                if (d.sill >= 0.68f) { rads.Add((r, d.mid + inward * 0.14f, inward, width, -1f)); continue; }
+
+                // a window down to the floor: the radiator stands beside it, not across the glass
+                var win = d;
+                if (Pick(r, out var beside, s => Vector2.Dot(s.n, inward) < 0.9f || InfDWin(s.p) < 0.42f || !InfFree(s.p, 0.5f, 0f) ? NEG : -DistanceToSegment(s.p, win.a, win.b)))
+                    rads.Add((r, beside.p, beside.n, 0.6f, -1f));
+                else rads.Add((r, d.mid + inward * 0.14f, inward, width, -1f));
+            }
+
+            bool OnRadiator(Vector2 p, float extra)
+            {
+                foreach (var q in rads)
+                {
+                    var d = p - q.p;
+                    if (Mathf.Abs(Vector2.Dot(d, q.n)) < 0.3f && Mathf.Abs(Vector2.Dot(d, new Vector2(-q.n.y, q.n.x))) < q.w * 0.5f + extra) return true;
+                }
+
+                return false;
+            }
+
             // ---- the entrance and the electrical panel room
             int entrance = -1, panelRoom = -1;
             for (int di = 0; di < doors.Count; di++)
             {
                 var d = doors[di];
                 if (d.window || !d.exterior || (d.ra >= 0) == (d.rb >= 0)) continue;
+                int r = d.ra >= 0 ? d.ra : d.rb;
+                if (kind[r] == RoomKind.Balcony) continue;
+                if (entrance >= 0 && kind[r] != RoomKind.Hall) continue;   // two ways out: the one of the hall is the entrance
                 entrance = di;
-                panelRoom = d.ra >= 0 ? d.ra : d.rb;
-                break;
+                panelRoom = r;
+                if (kind[r] == RoomKind.Hall) break;
             }
 
             if (panelRoom < 0)
@@ -595,44 +697,26 @@ namespace VRoom
             for (int r = 0; r < nr; r++) lamp[r] = _rooms[r].point;
             var gasAvoid = new List<Vector2>();
 
-            // ============================================================ gas: only in the kitchen
-            int kitchens = 0;
-            for (int k = 0; k < nr; k++)
-            {
-                if (kind[k] != RoomKind.Kitchen) continue;
-                kitchens++;
-                bool hasWindow = false;
-                foreach (var d in doors) if (d.window && (d.ra == k || d.rb == k) && ((d.ra >= 0) != (d.rb >= 0))) hasWindow = true;
-                if (!hasWindow) warn.Add("На кухні «" + NameOf(k) + "» немає вікна: для газу потрібне вікно з кватиркою.");
-
-                if (!Pick(k, out var cooker, s => !InfFree(s.p, 0.8f, 0.6f) || s.corner ? NEG : Mathf.Min(InfDDoor(s.p), 3f) + Mathf.Min(InfDWin(s.p), 3f)))
-                {
-                    warn.Add("Для плити на кухні «" + NameOf(k) + "» немає вільної стіни: газ не прокладено.");
-                    continue;
-                }
-
-                var cookerSpot = cooker;
-                Pick(k, out var riser, s => !InfFree(s.p, 0.5f, 0.3f) ? NEG : -Mathf.Abs(Vector2.Distance(s.p, cookerSpot.p) - 1.2f));
-                InfAdd("cooker", cooker.p, cooker.n);
-                InfAdd("gasriser", riser.p, riser.n);
-                gasAvoid.Add(cooker.p);
-                gasAvoid.Add(riser.p);
-                used[k].Add(cooker.p);
-                used[k].Add(riser.p);
-            }
-
-            if (kitchens == 0) warn.Add("Кухні немає (назвіть кімнату «Кухня»): газ не прокладено.");
-
             // ============================================================ water: a riser in every wet room, the points around it
             var wet = new List<int>();
-            for (int r = 0; r < nr; r++) if (kind[r] == RoomKind.Bath || kind[r] == RoomKind.Kitchen) wet.Add(r);
+            bool anyToilet = false, anyWasher = false;
+            for (int r = 0; r < nr; r++)
+            {
+                if (kind[r] == RoomKind.Bath || kind[r] == RoomKind.Kitchen) wet.Add(r);
+                if (kind[r] != RoomKind.Bath) continue;
+                if (HasToilet(_rooms[r].name)) anyToilet = true;
+                if (HasWord(_rooms[r].name, "ван")) anyWasher = true;
+            }
+
+            bool washerGiven = false;
             var waterRiser = new Dictionary<int, InfraSpot>();
+            var sinkOf = new Dictionary<int, InfraSpot>();
             foreach (int r in wet)
             {
                 int room = r;
-                if (!Pick(room, out var rs, s =>
+                if (!PickStep(room, new[] { 0.7f, 0.4f }, out var rs, (s, gap) =>
                 {
-                    if (!InfFree(s.p, 0.7f, 0.6f)) return NEG;
+                    if (!InfFree(s.p, gap, Mathf.Min(gap, 0.6f)) || OnRadiator(s.p, 0.15f)) return NEG;
                     float dn = 99f;
                     foreach (int o in wet) { if (o == room) continue; foreach (var t in spots[o]) dn = Mathf.Min(dn, Vector2.Distance(s.p, t.p)); }
                     if (dn >= 99f) dn = 0f;
@@ -649,12 +733,14 @@ namespace VRoom
                 nWater++;
 
                 var riserSpot = rs;
-                string name = (_rooms[room].name ?? "").ToLowerInvariant();
                 if (kind[room] == RoomKind.Bath)
                 {
-                    bool toilet = name.Contains("санвуз") || name.Contains("туалет") || name.Contains("wc");
-                    bool bath = name.Contains("ван") || name.Contains("душ") || name.Contains("санвуз");
-                    bool washer = name.Contains("ван");
+                    string name = _rooms[room].name;
+                    bool toilet = HasToilet(name) || !anyToilet;
+                    if (!anyToilet) anyToilet = true;
+                    bool bath = HasWord(name, "ван") || HasWord(name, "душ") || HasWord(name, "санвуз") || HasWord(name, "с/в");
+                    bool washer = HasWord(name, "ван") || (bath && !anyWasher && !washerGiven && _rooms[room].area >= 4f);
+                    washerGiven |= washer;
                     var fixtures = new List<string>();
                     if (toilet) fixtures.Add("toilet");
                     fixtures.Add("basin");
@@ -662,7 +748,8 @@ namespace VRoom
                     if (washer) fixtures.Add("washer");
                     foreach (var f in fixtures)
                     {
-                        if (!Pick(room, out var fs, s => !InfFree(s.p, 0.6f, 0f) || DUsed(room, s.p) < 0.8f ? NEG : -Vector2.Distance(s.p, riserSpot.p)))
+                        float side = f == "toilet" || f == "basin" ? 0.28f : 0.2f;   // the axis of a toilet stands 0.4 m from the side wall (a grid corner is 0.1 m from it)
+                        if (!PickStep(room, new[] { 0.8f, 0.65f }, out var fs, (s, gap) => !InfFree(s.p, 0.5f, 0f) || OnRadiator(s.p, 0.25f) || DUsed(room, s.p) < (Vector2.Distance(s.p, riserSpot.p) <= DUsed(room, s.p) + 0.001f ? 0.4f : gap) ? NEG : -Vector2.Distance(s.p, riserSpot.p) - CornerCost(room, s, side)))
                         {
                             warn.Add("У «" + NameOf(room) + "» не вистачило місця для «" + InfDef(f).label + "».");
                             continue;
@@ -674,23 +761,13 @@ namespace VRoom
                 }
                 else
                 {
-                    // kitchen: the sink (best under the window, away from the cooker) and the dishwasher next to it
-                    var cookerPoints = gasAvoid;
-                    if (Pick(room, out var sink, s =>
+                    // the kitchen: the sink near the riser (its drain is short), then the dishwasher on the same wall
+                    if (PickStep(room, new[] { 0.7f, 0.5f }, out var sink, (s, gap) => !InfFree(s.p, gap, 0f) || OnRadiator(s.p, 0.3f) || DUsed(room, s.p) < 0.5f ? NEG
+                        : -Vector2.Distance(s.p, riserSpot.p) - 0.2f * Mathf.Min(InfDWin(s.p), 3f) - CornerCost(room, s, 0.25f) + (SameWall(s, riserSpot) ? 0.3f : 0f)))
                     {
-                        if (!InfFree(s.p, 0.7f, 0f) || DUsed(room, s.p) < 1.0f) return NEG;
-                        foreach (var g in cookerPoints) if (Vector2.Distance(s.p, g) < 1.0f) return NEG;
-                        return -Vector2.Distance(s.p, riserSpot.p) - 0.5f * Mathf.Min(InfDWin(s.p), 3f);
-                    }))
-                    {
+                        sinkOf[room] = sink;
                         used[room].Add(sink.p);
                         InfAdd("sink", sink.p, sink.n);
-                        var sinkSpot = sink;
-                        if (Pick(room, out var dish, s => !InfFree(s.p, 0.6f, 0f) || Vector2.Distance(s.p, sinkSpot.p) < 0.6f || Vector2.Distance(s.p, sinkSpot.p) > 1.4f || DUsed(room, s.p) < 0.5f ? NEG : -Vector2.Distance(s.p, sinkSpot.p)))
-                        {
-                            used[room].Add(dish.p);
-                            InfAdd("dishwasher", dish.p, dish.n);
-                        }
                     }
                     else warn.Add("На кухні «" + NameOf(room) + "» немає місця для мийки.");
                 }
@@ -698,13 +775,75 @@ namespace VRoom
 
             if (wet.Count == 0) warn.Add("Немає кухні чи санвузла: воду не прокладено.");
 
+            // ============================================================ gas: only in the kitchen, away from the water, the window and the door
+            int kitchens = 0;
+            for (int k = 0; k < nr; k++)
+            {
+                if (kind[k] != RoomKind.Kitchen) continue;
+                kitchens++;
+                int room = k;
+                bool hasWindow = false;
+                foreach (var d in doors) if (d.window && (d.ra == k || d.rb == k)) hasWindow = true;
+                if (!hasWindow) warn.Add("На кухні «" + NameOf(k) + "» немає вікна: для газу потрібне вікно з кватиркою.");
+
+                bool hasSink = sinkOf.TryGetValue(k, out var sinkSpot);
+                if (!PickStep(k, new[] { 1.2f, 0.9f, 0.6f }, out var cooker, (s, gap) => !InfFree(s.p, 0.8f, 0.6f) || s.corner || DCorner(room, s.p) < 0.25f || OnRadiator(s.p, 0.35f) || DUsed(room, s.p) < gap ? NEG
+                    : Mathf.Min(InfDDoor(s.p), 1.5f) + Mathf.Min(InfDWin(s.p), 1.5f) - (hasSink ? 0.4f * Mathf.Abs(Vector2.Distance(s.p, sinkSpot.p) - 1.5f) : 0f) + (hasSink && SameWall(s, sinkSpot) ? 0.6f : 0f)))
+                {
+                    warn.Add("Для плити на кухні «" + NameOf(k) + "» немає вільної стіни: газ не прокладено.");
+                }
+                else
+                {
+                    used[k].Add(cooker.p);
+                    gasAvoid.Add(cooker.p);
+                    InfAdd("cooker", cooker.p, cooker.n);
+                    var cookerSpot = cooker;
+                    // the riser close to the cooker and on its wall when it can be: the pipe is short and does not cross a window
+                    if (PickStep(k, new[] { 0.6f, 0.45f }, out var riser, (s, gap) => !InfFree(s.p, 0.5f, 0.3f) || OnRadiator(s.p, 0.15f) || DUsed(room, s.p) < gap ? NEG : -Mathf.Abs(Vector2.Distance(s.p, cookerSpot.p) - 0.7f) + (SameWall(s, cookerSpot) ? 0.8f : 0f)))
+                    {
+                        used[k].Add(riser.p);
+                        gasAvoid.Add(riser.p);
+                        InfAdd("gasriser", riser.p, riser.n);
+                    }
+                    else warn.Add("Для газового стояка на кухні «" + NameOf(k) + "» немає місця.");
+                }
+
+                if (hasSink && PickStep(k, new[] { 0.6f, 0.5f }, out var dish, (s, gap) => !InfFree(s.p, 0.5f, 0f) || OnRadiator(s.p, 0.3f) || DUsed(room, s.p) < gap || Vector2.Distance(s.p, sinkSpot.p) > 1.3f ? NEG
+                    : -Vector2.Distance(s.p, sinkSpot.p) - CornerCost(room, s, 0.2f) + (SameWall(s, sinkSpot) ? 0.5f : 0f)))
+                {
+                    used[k].Add(dish.p);
+                    InfAdd("dishwasher", dish.p, dish.n);
+                }
+            }
+
+            if (kitchens == 0) warn.Add("Кухні немає (назвіть кімнату «Кухня»): газ не прокладено.");
+
+            // ============================================================ the heating riser: in a bathroom, in a corner away from the bath; before the sockets, so that they go around it
+            int heatRoom = -1;
+            InfraSpot heat = default;
+            // the wall along which the bath lies stays free of pipes from the floor to the ceiling
+            bool ByBath(InfraSpot s)
+            {
+                foreach (var w in _infra) if (w.kind == "bath" && Mathf.Abs(Vector2.Dot(s.p - InfP(w), InfN(w))) < 0.2f && Vector2.Distance(s.p, InfP(w)) < 1.6f) return true;
+                return false;
+            }
+
+            foreach (int r in wet)
+            {
+                if (kind[r] != RoomKind.Bath || !waterRiser.TryGetValue(r, out var wr)) continue;
+                var wrSpot = wr;
+                int rr = r;
+                if (PickStep(r, new[] { 0.5f, 0.35f }, out heat, (s, gap) => !InfFree(s.p, 0.5f, 0.3f) || OnRadiator(s.p, 0.15f) || DUsed(rr, s.p) < gap ? NEG : -Mathf.Abs(Vector2.Distance(s.p, wrSpot.p) - 0.7f) + (s.corner ? 0.8f : 0f) - (ByBath(s) ? 2f : 0f))) { heatRoom = r; break; }
+            }
+            if (heatRoom >= 0) used[heatRoom].Add(heat.p);
+
             // ============================================================ electrical
-            bool hasPanel = false;
-            InfraSpot panel = default;
+            bool hasPanel = false, hasBoard = false;
+            InfraSpot panel = default, board = default;
             if (panelRoom >= 0)
             {
                 var entrancePoint = entrance >= 0 ? doors[entrance].mid : _rooms[panelRoom].point;
-                hasPanel = Pick(panelRoom, out panel, s => !InfFree(s.p, 0.45f, 0.5f) ? NEG : -Vector2.Distance(s.p, entrancePoint));
+                hasPanel = PickStep(panelRoom, new[] { 0.45f, 0.3f }, out panel, (s, gap) => !InfFree(s.p, gap, 0.5f) || OnRadiator(s.p, 0.3f) || DUsed(panelRoom, s.p) < 0.5f ? NEG : -Vector2.Distance(s.p, entrancePoint) - CornerCost(panelRoom, s, 0.15f));
             }
 
             if (!hasPanel) warn.Add("Для електрощита немає місця.");
@@ -712,41 +851,59 @@ namespace VRoom
             {
                 used[panelRoom].Add(panel.p);
                 InfAdd("panel", panel.p, panel.n);
+                var panelSpot = panel;
+                hasBoard = PickStep(panelRoom, new[] { 0.5f, 0.45f }, out board, (s, gap) => !InfFree(s.p, 0.35f, 0.5f) || OnRadiator(s.p, 0.25f) || DUsed(panelRoom, s.p) < gap ? NEG : -Vector2.Distance(s.p, panelSpot.p) - CornerCost(panelRoom, s, 0.1f));
+                if (hasBoard)
+                {
+                    used[panelRoom].Add(board.p);
+                    InfAdd("board", board.p, board.n);
+                }
 
+                // the switches first: their places by the doors are the only right ones, the sockets go around them
                 for (int r = 0; r < nr; r++)
                 {
-                    int room = r;
-                    InfAdd("lamp", lamp[r], Vector2.zero);
+                    InfAdd("lamp", lamp[r], Vector2.zero, top - 0.02f);
                     nLamps++;
 
-                    // the switch: by the door (for a bathroom: outside it)
+                    // the switch: by the door, on the side of the handle (for a bathroom and a balcony: outside it)
                     var toPanel = InfChain(r, panelRoom);
                     int swDoor = -1, swRoom = r;
                     if (r == panelRoom) swDoor = entrance;
                     else if (toPanel != null && toPanel.Count > 0)
                     {
                         swDoor = toPanel[0].door;
-                        if (kind[r] == RoomKind.Bath) swRoom = toPanel[0].room;
+                        if (kind[r] == RoomKind.Bath || kind[r] == RoomKind.Balcony) swRoom = toPanel[0].room;
                     }
 
-                    if (swDoor >= 0 && kind[r] != RoomKind.Balcony)
+                    if (swDoor >= 0)
                     {
-                        var dm = doors[swDoor].mid;
-                        if (Pick(swRoom, out var sw, s => !InfFree(s.p, 0.25f, 0.3f) ? NEG : -Vector2.Distance(s.p, dm)))
+                        var sd = doors[swDoor];
+                        var handle = sd.hingeB ? sd.a : sd.b;
+                        // The distance is measured from the middle of the wall, which alone is 0.2 m from the plate: 0.25 is 15 cm along the wall
+                        // from the doorway, 0.22 (when there is no more room) is 9 cm. Less, and the plate hangs over the edge of the opening.
+                        InfraSpot sw = default;
+                        bool SwitchAt(float door) => Pick(swRoom, out sw, s => !InfFree(s.p, door, 0.2f) || OnRadiator(s.p, 0.05f) || DUsed(swRoom, s.p) < 0.18f ? NEG
+                            : -Vector2.Distance(s.p, handle) + (Mathf.Abs(Vector2.Dot(s.n, sd.n)) > 0.9f ? 0.3f : 0f));
+                        if (SwitchAt(0.25f) || SwitchAt(0.22f))
                         {
                             InfAdd("switch", sw.p, sw.n);
                             used[swRoom].Add(sw.p);
                             nSwitches++;
                         }
+                        else warn.Add("Для вимикача кімнати «" + NameOf(r) + "» немає місця біля дверей.");
                     }
                     else if (r != panelRoom && toPanel == null) warn.Add("До «" + NameOf(r) + "» немає дверей: лінію не прокладено.");
+                }
 
-                    // the sockets
+                for (int r = 0; r < nr; r++)
+                {
+                    int room = r;
                     float area = _rooms[r].area;
                     int count; float height;
+                    bool living = kind[r] == RoomKind.Kitchen && KitchenLiving(_rooms[r].name);
                     switch (kind[r])
                     {
-                        case RoomKind.Kitchen: count = Mathf.Clamp(Mathf.CeilToInt(area / 3f), 4, 7); height = 1.1f; break;
+                        case RoomKind.Kitchen: count = Mathf.Clamp(Mathf.CeilToInt(area / 3f), 4, living ? 9 : 7); height = 1.1f; break;
                         case RoomKind.Bath: count = 1; height = 1.2f; break;
                         case RoomKind.Balcony: count = 1; height = 1.1f; break;
                         case RoomKind.Hall: count = 2; height = 0.3f; break;
@@ -755,31 +912,21 @@ namespace VRoom
 
                     for (int k = 0; k < count; k++)
                     {
-                        if (!Pick(room, out var so, s =>
+                        if (!PickStep(room, new[] { 0.45f, 0.25f }, out var so, (s, gap) =>
                         {
-                            if (!InfFree(s.p, 0.5f, 0.3f)) return NEG;
-                            if (kind[room] == RoomKind.Bath) foreach (var w in _infra) if (w.net == 1 && Vector2.Distance(s.p, InfP(w)) < 0.7f) return NEG;   // not near water
-                            foreach (var g in gasAvoid) if (Vector2.Distance(s.p, g) < 0.5f) return NEG;
-                            return Mathf.Min(DUsed(room, s.p), 2.5f);
+                            if (!InfFree(s.p, 0.4f, 0.3f) || OnRadiator(s.p, 0.1f) || DUsed(room, s.p) < gap) return NEG;
+                            foreach (var w in _infra) if (w.net == 1 && Vector2.Distance(s.p, InfP(w)) < (kind[room] == RoomKind.Bath ? 0.7f : 0.55f)) return NEG;   // not near water
+                            foreach (var g in gasAvoid) if (Vector2.Distance(s.p, g) < 0.55f) return NEG;
+                            return Mathf.Min(DUsed(room, s.p), 2.5f) - 0.5f * CornerCost(room, s, 0.25f);
                         })) break;
                         used[room].Add(so.p);
-                        InfAdd("socket", so.p, so.n, height);
+                        InfAdd("socket", so.p, so.n, living && k >= 4 ? 0.3f : height);
                         nSockets++;
                     }
                 }
             }
 
             // ============================================================ heating and ventilation
-            int heatRoom = -1;
-            InfraSpot heat = default;
-            foreach (int r in wet)
-            {
-                if (kind[r] != RoomKind.Bath || !waterRiser.TryGetValue(r, out var wr)) continue;
-                var wrSpot = wr;
-                int rr = r;
-                if (Pick(r, out heat, s => !InfFree(s.p, 0.5f, 0.3f) || DUsed(rr, s.p) < 0.4f ? NEG : -Mathf.Abs(Vector2.Distance(s.p, wrSpot.p) - 0.7f))) { heatRoom = r; break; }
-            }
-
             // no bathroom to take it: the riser goes to the kitchen, then a hall, then a living room, and a bedroom last of all
             for (int pass = 0; pass < 4 && heatRoom < 0; pass++)
             {
@@ -790,7 +937,7 @@ namespace VRoom
                     if (rank != pass) continue;
                     var from = hasPanel ? panel.p : _rooms[r].point;
                     int rr = r;
-                    if (Pick(r, out heat, s => !InfFree(s.p, 0.5f, 0.3f) || DUsed(rr, s.p) < 0.5f || (hasPanel && Vector2.Distance(s.p, from) < 1f) ? NEG : -Vector2.Distance(s.p, from))) heatRoom = r;
+                    if (Pick(r, out heat, s => !InfFree(s.p, 0.5f, 0.3f) || OnRadiator(s.p, 0.15f) || DUsed(rr, s.p) < 0.45f || (hasPanel && Vector2.Distance(s.p, from) < 1f) ? NEG : -Vector2.Distance(s.p, from) + (s.corner ? 0.5f : 0f))) heatRoom = r;
                 }
             }
 
@@ -798,28 +945,20 @@ namespace VRoom
             {
                 used[heatRoom].Add(heat.p);
                 InfAdd("hriser", heat.p, heat.n);
-                foreach (var d in doors)
+                foreach (var q in rads)
                 {
-                    if (!d.window || (d.ra >= 0) == (d.rb >= 0)) continue;
-                    int r = d.ra >= 0 ? d.ra : d.rb;
-                    if (kind[r] == RoomKind.Balcony) continue;
-                    var inward = d.ra >= 0 ? d.n : -d.n;
-                    float width = Mathf.Clamp(d.width * 0.75f, 0.6f, 1.6f);
-                    InfAdd("radiator", d.mid + inward * 0.14f, inward, -1f, width);
+                    InfAdd("radiator", q.p, q.n, q.h, q.w);
                     nRadiators++;
-                    if (kind[r] == RoomKind.Room)
-                    {
-                        nVents++;
-                    }
                 }
 
-                if (kind[heatRoom] == RoomKind.Bath)
+                foreach (int r in wet)
                 {
-                    var heatSpot = heat;
-                    int hr = heatRoom;
-                    if (Pick(heatRoom, out var rail, s => !InfFree(s.p, 0.5f, 0f) || DUsed(hr, s.p) < 0.6f ? NEG : -Vector2.Distance(s.p, heatSpot.p)))
+                    if (kind[r] != RoomKind.Bath) continue;
+                    var from = r == heatRoom ? heat.p : waterRiser.TryGetValue(r, out var wr) ? wr.p : _rooms[r].point;
+                    int rr = r;
+                    if (PickStep(r, new[] { 0.6f, 0.4f }, out var rail, (s, gap) => !InfFree(s.p, 0.5f, 0.3f) || OnRadiator(s.p, 0.3f) || DUsed(rr, s.p) < gap ? NEG : -Vector2.Distance(s.p, from) - CornerCost(rr, s, 0.25f)))
                     {
-                        used[heatRoom].Add(rail.p);
+                        used[r].Add(rail.p);
                         InfAdd("towel", rail.p, rail.n);
                         nRadiators++;
                     }
@@ -832,38 +971,49 @@ namespace VRoom
             {
                 int room = r;
                 var near = waterRiser.TryGetValue(room, out var wr) ? wr.p : _rooms[room].point;
-                if (!Pick(room, out var vent, s => !InfFree(s.p, 0.5f, 0.4f) || DUsed(room, s.p) < 0.3f ? NEG : -Vector2.Distance(s.p, near))) continue;
+                if (!PickStep(room, new[] { 0.5f, 0.2f }, out var vent, (s, gap) => !InfFree(s.p, gap, 0.4f) || DUsed(room, s.p) < 0.3f ? NEG : -Vector2.Distance(s.p, near) - CornerCost(room, s, 0.1f))) { warn.Add("Для витяжки в «" + NameOf(room) + "» немає місця."); continue; }
                 used[room].Add(vent.p);
-                InfAdd("vent", vent.p, vent.n);
+                InfAdd("vent", vent.p, vent.n, Mathf.Max(2.05f, top - 0.35f));
                 nVents++;
             }
 
-            // ============================================================ low voltage: the board by the panel, points in the living rooms and the kitchen
-            if (hasPanel)
+            // ============================================================ low voltage: points in the living rooms and the kitchen, each next to a socket (a TV and a router need both)
+            if (hasBoard)
             {
-                var panelSpot = panel;
-                if (Pick(panelRoom, out var board, s => !InfFree(s.p, 0.35f, 0.5f) || Vector2.Distance(s.p, panelSpot.p) < 0.5f ? NEG : -Vector2.Distance(s.p, panelSpot.p)))
+                for (int r = 0; r < nr; r++)
                 {
-                    used[panelRoom].Add(board.p);
-                    InfAdd("board", board.p, board.n);
-                    for (int r = 0; r < nr; r++)
+                    if (kind[r] != RoomKind.Room && kind[r] != RoomKind.Kitchen) continue;
+                    if (InfChain(panelRoom, r) == null) continue;
+                    int room = r;
+                    var plugs = new List<Vector2>();
+                    foreach (var it in _infra) if (it.kind == "socket" && InfRoomOf(it) == r) plugs.Add(InfP(it));
+                    bool Clear(Vector2 p)
                     {
-                        if (kind[r] != RoomKind.Room && kind[r] != RoomKind.Kitchen) continue;
-                        int room = r;
-                        if (!Pick(room, out var t, s => !InfFree(s.p, 0.5f, 0.4f) ? NEG : InfDDoor(s.p) + 0.2f * Mathf.Min(DUsed(room, s.p), 2f))) continue;
-                        if (InfChain(panelRoom, r) == null) continue;
-                        InfAdd("lvpoint", t.p, t.n, kind[r] == RoomKind.Kitchen ? 1.5f : 0.4f);
-                        used[r].Add(t.p);
-                        nLow++;
+                        if (!InfFree(p, 0.4f, 0.3f) || OnRadiator(p, 0.05f)) return false;
+                        foreach (var w in _infra) if ((w.net == 1 || w.net == 3) && Vector2.Distance(p, InfP(w)) < 0.5f) return false;
+                        return true;
                     }
+
+                    float ByPlug(Vector2 p)
+                    {
+                        float m = 9f;
+                        foreach (var q in plugs) m = Mathf.Min(m, Vector2.Distance(p, q));
+                        return m;
+                    }
+
+                    // the far wall is where the television goes; the point stands 15-35 cm from the socket on it
+                    if (!Pick(room, out var t, s => !Clear(s.p) || ByPlug(s.p) < 0.15f || ByPlug(s.p) > 0.36f || DUsed(room, s.p) < 0.15f ? NEG : Mathf.Min(InfDDoor(s.p), 4f) - CornerCost(room, s, 0.15f))
+                        && !Pick(room, out t, s => !Clear(s.p) || DUsed(room, s.p) < 0.15f ? NEG : Mathf.Min(InfDDoor(s.p), 4f) - CornerCost(room, s, 0.2f))) continue;
+                    InfAdd("lvpoint", t.p, t.n, kind[r] == RoomKind.Kitchen ? 1.1f : 0.3f);
+                    used[r].Add(t.p);
+                    nLow++;
                 }
             }
 
             var sb = new System.Text.StringBuilder();
-            sb.Append("Прокладено за правилами: ")
-              .Append(nSockets).Append(" розеток, ").Append(nLamps).Append(" світильників, ").Append(nSwitches).Append(" вимикачів; ")
-              .Append(nWater).Append(" водяних стояків; ").Append(nRadiators).Append(" радіаторів, ").Append(nVents).Append(" вентиляційних точок; ")
-              .Append(nLow).Append(" слабкострумових точок.");
+            sb.Append("Прокладено за правилами: розеток ").Append(nSockets).Append(", світильників ").Append(nLamps).Append(", вимикачів ").Append(nSwitches)
+              .Append("; водяних стояків ").Append(nWater).Append("; радіаторів і рушникосушок ").Append(nRadiators).Append(", витяжок ").Append(nVents)
+              .Append("; слабкострумових точок ").Append(nLow).Append('.');
             foreach (var w in warn) sb.Append(' ').Append(w);
             _infraReport = sb.ToString();
         }
@@ -1070,7 +1220,8 @@ namespace VRoom
         void RenderInfra()
         {
             const int E = 0, W = 1, H = 2, G = 3, L = 4;
-            const float Ceil = 2.5f;
+            float top = InfTop(), Ceil = top - 0.2f, Low = top - 0.3f;   // cables run under the ceiling, whatever its height is
+            const float Screed = 0.04f;                                   // heating pipes lie in the floor, not across the doorways
             var panel = _infra.Find(i => i.kind == "panel");
             int panelRoom = panel != null ? InfRoomOf(panel) : -1;
             var lampOfRoom = new Dictionary<int, InfraItem>();
@@ -1116,7 +1267,7 @@ namespace VRoom
                         if (lampOfRoom.TryGetValue(room, out var panelLamp)) InfDraw(E, 0.035f, InfPoly(p, null, InfP(panelLamp), Ceil));
                         break;
                     case "lamp":
-                        CeilingLamp(V3(p, it.h));
+                        CeilingLamp(V3(p, InfLampH(it)));
                         if (panel == null || room < 0) break;
                         if (lampOfRoom.TryGetValue(room, out var first) && first != it) { InfDraw(E, 0.035f, InfPoly(InfP(first), null, p, Ceil)); break; }
                         if (room == panelRoom) break;   // drawn from the panel
@@ -1138,8 +1289,8 @@ namespace VRoom
 
                         break;
                     case "wriser":
-                        RiserPipe(W, p, n, -0.04f, 2.6f, ColdPipe, 0.05f);
-                        RiserPipe(W, p, n, 0.04f, 2.6f, HotPipe, 0.05f);
+                        RiserPipe(W, p, n, -0.04f, top, ColdPipe, 0.05f);
+                        RiserPipe(W, p, n, 0.04f, top, HotPipe, 0.05f);
                         break;
                     case "toilet": case "basin": case "bath": case "washer": case "sink": case "dishwasher":
                         {
@@ -1172,8 +1323,12 @@ namespace VRoom
                             int rr = InfRoomOf(riser);
                             foreach (float h in hot ? new[] { 0.2f, 0.4f } : new[] { 0.2f })
                             {
+                                // along the walls when the elbow lies by a wall; to the other side of the room the pipe goes in the floor
+                                var elbow = InfElbow(room, InfP(riser), p);
+                                bool byWall = InfWallFace((InfP(riser) + elbow) * 0.5f, out _, out _) && InfWallFace((elbow + p) * 0.5f, out _, out _);
+                                float run = byWall ? h : h > 0.3f ? 0.05f : 0.02f;
                                 var pipe = rr == room
-                                    ? new List<Vector3> { V3(InfP(riser), h), V3(InfElbow(room, InfP(riser), p), h), V3(p, h) }
+                                    ? new List<Vector3> { V3(InfP(riser), h), V3(InfP(riser), run), V3(elbow, run), V3(p, run), V3(p, h) }
                                     : InfPoly(InfP(riser), InfChain(rr, room), p, h);
                                 InfDraw(W, 0.05f, pipe, h > 0.3f);
                             }
@@ -1181,8 +1336,8 @@ namespace VRoom
                             break;
                         }
                     case "hriser":
-                        RiserPipe(H, p, n, -0.035f, 2.6f, HotPipe, 0.04f);
-                        RiserPipe(H, p, n, 0.035f, 2.6f, new Color(0.75f, 0.35f, 0.3f), 0.04f);
+                        RiserPipe(H, p, n, -0.035f, top, HotPipe, 0.04f);
+                        RiserPipe(H, p, n, 0.035f, top, new Color(0.75f, 0.35f, 0.3f), 0.04f);
                         break;
                     case "radiator":
                     case "towel":
@@ -1194,7 +1349,13 @@ namespace VRoom
                         }
 
                         var hs = InfNearest("hriser", it);
-                        if (hs != null) InfDraw(H, 0.04f, InfPoly(InfP(hs), InfChain(InfRoomOf(hs), room), p, 0.15f));
+                        if (hs != null)
+                        {
+                            var pipe = InfPoly(InfP(hs), InfChain(InfRoomOf(hs), room), p, Screed);
+                            pipe.Add(V3(p, Mathf.Max(Screed, it.h - 0.25f)));
+                            InfDraw(H, 0.04f, pipe);
+                        }
+
                         break;
                     case "vent":
                         {
@@ -1203,7 +1364,7 @@ namespace VRoom
                             Part(H, PrimitiveType.Cylinder, V3(p, it.h) + Dir3(n) * 0.026f, ventAxis, new Vector3(0.12f, 0.004f, 0.12f), true);
                         }
 
-                        InfDraw(H, 0.12f, new List<Vector3> { V3(p, it.h), V3(p, 2.8f) });
+                        InfDraw(H, 0.12f, new List<Vector3> { V3(p, it.h), V3(p, top - 0.06f) });
                         break;
                     case "valve":
                         break;   // the supply valves over the windows are not shown
@@ -1216,27 +1377,27 @@ namespace VRoom
                             var rp = InfP(gr);
                             int grRoom = InfRoomOf(gr);
                             var pts = grRoom == room
-                                ? new List<Vector3> { V3(rp, 2.2f), V3(InfElbow(room, rp, p), 2.2f), V3(p, 2.2f), V3(p, it.h) }
-                                : InfPoly(rp, InfChain(grRoom, room), p, 2.2f);
+                                ? new List<Vector3> { V3(rp, Low), V3(InfElbow(room, rp, p), Low), V3(p, Low), V3(p, it.h) }
+                                : InfPoly(rp, InfChain(grRoom, room), p, Low);
                             if (grRoom != room) pts.Add(V3(p, it.h));
                             InfDraw(G, 0.05f, pts);
                         }
 
                         break;
                     case "gasriser":
-                        RiserPipe(G, p, n, 0f, 2.2f, GasPipe, 0.045f);
+                        RiserPipe(G, p, n, 0f, top, GasPipe, 0.045f);
                         PartM(G, PrimitiveType.Cube, V3(p, it.h) + Dir3(n) * 0.14f, Quaternion.LookRotation(Dir3(n)), new Vector3(0.25f, 0.3f, 0.16f), PipeMaterial(new Color(0.85f, 0.85f, 0.8f)));   // the meter
                         break;
                     case "board":
                         WallBox(L, p, n, it.h, new Vector3(0.35f, 0.4f, 0.1f));
-                        InfDraw(L, 0.025f, new List<Vector3> { V3(p, it.h + 0.2f), V3(p, 2.4f) });
+                        InfDraw(L, 0.025f, new List<Vector3> { V3(p, it.h + 0.2f), V3(p, Low) });
                         break;
                     case "lvpoint":
                         WallFitting("lvpoint", L, V3(p, it.h), n);
                         var bd = InfNearest("board", it);
                         if (bd != null)
                         {
-                            var feed = InfPoly(InfP(bd), InfChain(InfRoomOf(bd), room), p, 2.4f);
+                            var feed = InfPoly(InfP(bd), InfChain(InfRoomOf(bd), room), p, Low);
                             feed.Add(V3(p, it.h));
                             InfDraw(L, 0.025f, feed);
                         }

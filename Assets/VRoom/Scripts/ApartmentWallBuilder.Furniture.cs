@@ -265,6 +265,7 @@ namespace VRoom
                     {
                         root.transform.SetPositionAndRotation(new Vector3(piece.x, piece.y, piece.z), Quaternion.Euler(0f, piece.angle, 0f));
                         _furniture.Add(root);
+                        ShowPiece(root);
                     }
 
                     _restoring--;
@@ -524,6 +525,8 @@ namespace VRoom
             Version++;
         }
 
+        const string PieceInTheWay = "Тут уже стоять інші меблі.";
+
         // May this piece stand where it is: inside the apartment, clear of the walls, clear of other furniture.
         bool CanStand(GameObject piece, out string reason)
         {
@@ -557,7 +560,7 @@ namespace VRoom
             {
                 if (other == null || other == piece) continue;
                 if (!SameHeight(piece, other)) continue;   // a piece hung high on a wall passes over the low ones, and the other way round
-                if (Overlap(area, Footprint(other))) { reason = "Тут уже стоять інші меблі."; return false; }
+                if (Overlap(area, Footprint(other))) { reason = PieceInTheWay; return false; }
             }
 
             return true;
@@ -617,16 +620,17 @@ namespace VRoom
                 _selInner = -1;
                 _selOp = false;
                 _error = false;
-                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити. R або , . повертають на 90°; права кнопка та тягніння повертає вільно; затисніть Ctrl і рухайте мишку вгору-вниз, щоб підняти чи опустити (або PageUp/PageDown); Delete видаляє.";
+                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити.\nR — повернути на 90°, права кнопка й тягніння — вільно.\nCtrl і мишка вгору-вниз — підняти чи опустити, Delete — видалити.";
             }
 
             Version++;
         }
 
-        void DeleteFurniture(GameObject piece)
+        /// <param name="remember">false for the second and later pieces of one command, so that one undo brings them all back.</param>
+        void DeleteFurniture(GameObject piece, bool remember = true)
         {
             string name = _info.TryGetValue(piece, out var info) ? info.Title : "";
-            if (_carry == piece && _carryExisting && _carryBefore != null) PushSnapshot(_carryBefore); else PushUndo();
+            if (remember) { if (_carry == piece && _carryExisting && _carryBefore != null) PushSnapshot(_carryBefore); else PushUndo(); }
             if (_carry == piece) _carry = null;
             if (_selFurniture == piece) _selFurniture = null;
             if (_hoverFurniture == piece) _hoverFurniture = null;

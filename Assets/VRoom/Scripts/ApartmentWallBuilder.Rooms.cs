@@ -254,6 +254,7 @@ namespace VRoom
             {
                 if (i == _roomEdit || (!RoomsEditable && _rooms[i].name.Length == 0)) continue;
                 var rect = RoomChip(cam, i, s);
+                if (UnderMessage(rect)) continue;
                 bool hover = !overWindow && !quiet && rect.Contains(mouse);
                 var r = _rooms[i];
                 if (r.name.Length == 0)
@@ -364,7 +365,7 @@ namespace VRoom
         Vector2 SnapWallPoint(Camera cam, Vector2 raw, Vector2? origin, int skipInner, out int kind)
         {
             kind = 0;
-            float tol = 14f * (cam.orthographicSize * 2f / Screen.height);   // 14 screen pixels, in metres
+            float tol = 14f * (cam.orthographicSize * 2f / 900f);   // 14 pixels of a 900-high screen, in metres: the same reach on every screen
             Vector2 p = raw;
             Vector2? axis = null;
             if (origin.HasValue)
@@ -402,7 +403,7 @@ namespace VRoom
             }
 
             float bestV = tol;
-            Vector2? vertex = null;
+            Vector2? vertex = null, aside = null;   // aside: a corner a little off the straight line, taken only when no wall is met (it would tilt the wall)
             foreach (var v in verts)
             {
                 if (origin.HasValue && Vector2.Distance(v, origin.Value) < 0.05f) continue;
@@ -412,7 +413,7 @@ namespace VRoom
                     var rel = v - origin.Value;
                     float off = Mathf.Abs(rel.x * axis.Value.y - rel.y * axis.Value.x);   // how far the corner is from the straight line
                     if (off > tol) continue;
-                    dist = Mathf.Max(dist, 0f);
+                    if (off > 0.03f) { if (dist < tol && (!aside.HasValue || dist < Vector2.Distance(aside.Value, p))) aside = v; continue; }
                 }
 
                 if (dist < bestV) { bestV = dist; vertex = v; }
@@ -450,6 +451,7 @@ namespace VRoom
             }
 
             if (onWall.HasValue) { kind = 2; return onWall.Value; }
+            if (aside.HasValue) { kind = 1; return aside.Value; }
             return p;
         }
 

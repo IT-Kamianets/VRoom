@@ -62,6 +62,7 @@ namespace VRoom
         int _page, _catalogPage;
         List<ProjectInfo> _projects = new List<ProjectInfo>();
         List<AssetraCatalog.Item> _catalog;
+        string _catalogError;   // Assetra did not answer: only the doors of the program are listed
         bool _busy;
 
         public void Init(Transform head, TMP_FontAsset font, string tvClientJson, ApartmentWallBuilder builder)
@@ -344,27 +345,26 @@ namespace VRoom
             if (!HasScene) return;
             ShowingTools = false;
             Show(true);   // on the left, like the tools: the room stays in view while choosing
-            if (_catalog == null)
+            if (_catalog == null || _catalogError != null)
             {
                 Page("Меблі з Assetra", "Завантаження каталогу…");
                 _catalogShown = true;
                 try
                 {
                     var items = await AssetraCatalog.LoadAsync();
+                    DoorCatalog.AddTo(items);
                     items.Sort((a, b) =>
                     {
                         int byCategory = string.Compare(a.Category, b.Category, StringComparison.CurrentCulture);
                         return byCategory != 0 ? byCategory : string.Compare(a.Title, b.Title, StringComparison.CurrentCulture);
                     });
                     _catalog = items;
+                    _catalogError = null;
                 }
                 catch (Exception e)
                 {
-                    if (this == null) return;
-                    Page("Каталог не відкрився", e.Message, Bad);
-                    Add("Спробувати ще", ShowCatalog);
-                    Add("Закрити", Hide);
-                    return;
+                    _catalog = new List<AssetraCatalog.Item>(DoorCatalog.Items);   // the doors come with the program
+                    _catalogError = e.Message;
                 }
 
                 if (this == null) return;
@@ -379,6 +379,7 @@ namespace VRoom
             int pages = Mathf.Max(1, (_catalog.Count + CatalogPageSize - 1) / CatalogPageSize);
             _catalogPage = Mathf.Clamp(_catalogPage, 0, pages - 1);
             Page("Меблі з Assetra", _catalog.Count == 0 ? "Каталог порожній." : "Виберіть модель, потім наведіть промінь на підлогу й натисніть. Сторінка " + (_catalogPage + 1) + " з " + pages + ".");
+            if (_catalogError != null) Line("Меблі не завантажилися: " + _catalogError, 0.028f, Bad);
             _catalogShown = true;
             int from = _catalogPage * CatalogPageSize;
             for (int i = from; i < Mathf.Min(from + CatalogPageSize, _catalog.Count); i++)
@@ -387,7 +388,8 @@ namespace VRoom
                 var label = string.IsNullOrEmpty(item.Category) ? item.Title : item.Title + "  <color=#A19CB8><size=75%>" + item.Category + "</size></color>";
                 Add(label, () =>
                 {
-                    _builder.VrPlace(item.Title, item.PlayUrl);
+                    if (DoorCatalog.IsDoor(item.Title)) _builder.UiPickDoor(DoorCatalog.StyleOf(item));
+                    else _builder.VrPlace(item.Title, item.PlayUrl);
                     ShowTools();
                 });
             }
@@ -395,14 +397,15 @@ namespace VRoom
             if (pages > 1)
                 Pair(_catalogPage > 0 ? "‹ Назад" : null, () => { _catalogPage--; CatalogPage(); },
                      _catalogPage < pages - 1 ? "Далі ›" : null, () => { _catalogPage++; CatalogPage(); });
+            if (_catalogError != null) Add("Спробувати ще", ShowCatalog);
             Add("Закрити", Hide);
         }
 
         /// <summary>The tools for the carried or selected piece; called again whenever the builder's state changes.</summary>
         public void ShowTools()
         {
-            bool carrying = _builder.VrCarrying, selected = _builder.VrHasSelection, loading = _builder.VrLoading;
-            if (!carrying && !selected && !loading)
+            bool carrying = _builder.VrCarrying, selected = _builder.VrHasSelection, loading = _builder.VrLoading, door = _builder.DoorPicking;
+            if (!carrying && !selected && !loading && !door)
             {
                 if (ShowingTools) Hide();
                 return;
@@ -410,6 +413,15 @@ namespace VRoom
 
             if (!ShowingTools || !Visible) Show(true);
             ShowingTools = true;
+            if (door)
+            {
+                Page(_builder.DoorPickTitle, "Наведіть промінь на двері й натисніть курок або зведіть пальці, щоб поставити.");
+                if (!string.IsNullOrEmpty(_builder.VrMessage)) Line(_builder.VrMessage, 0.032f, _builder.VrMessageIsError ? Bad : Accent);
+                Add("На всі двері поверху", _builder.UiDoorEverywhere);
+                Add("Готово", () => { _builder.VrCancel(); Hide(); });
+                return;
+            }
+
             string hint = loading ? "Завантаження моделі…"
                 : carrying ? "Наведіть промінь на підлогу й натисніть курок або зведіть пальці, щоб поставити."
                 : "Натисніть на інші меблі, щоб вибрати їх, або на підлогу, щоб зняти вибір.";

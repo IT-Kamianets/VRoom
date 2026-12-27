@@ -22,6 +22,7 @@ namespace VRoom
             public Bounds Local;                 // the footprint and height of the model in its own space
             public GameObject Frame;
             public Material FrameMaterial;
+            public FurnitureUse Use;             // what one can do with it on foot
         }
 
         static readonly Color FrameHover = new Color(0.85f, 0.80f, 1f);
@@ -30,7 +31,7 @@ namespace VRoom
         static readonly Color FrameInvalid = new Color(1f, 0.35f, 0.35f);
 
         readonly Dictionary<GameObject, FurnitureInfo> _info = new Dictionary<GameObject, FurnitureInfo>();
-        readonly List<GameObject> _furniture = new List<GameObject>();
+        List<GameObject> _furniture => _set.pieces;
         readonly List<GameObject> _framed = new List<GameObject>();
         readonly List<GLTFast.GltfImport> _imports = new List<GLTFast.GltfImport>();
 
@@ -50,7 +51,8 @@ namespace VRoom
         bool _carryValid;
         GameObject _selFurniture;
         GameObject _hoverFurniture;
-        bool _loadingModel;
+        bool _placingModel;                  // a model chosen in the catalog is being downloaded
+        bool _loadingModel => _placingModel || FurnitureLoading;
 
         /// <summary>True while a model is being downloaded or carried by the mouse.</summary>
         public bool PlacingModel => _loadingModel || _carry != null;
@@ -59,6 +61,9 @@ namespace VRoom
         {
             foreach (var import in _imports) import.Dispose();
             _imports.Clear();
+            EndToolInput();
+            _doorModels?.Dispose();
+            DestroyCuts();
         }
 
         // ---------------------------------------------------------------- the public face
@@ -118,13 +123,24 @@ namespace VRoom
 
         // ---------------------------------------------------------------- downloading a model
 
+        int _placingRun;   // the download that is awaited; an older one that comes later is thrown away
+
+        // The model that is being downloaded is not wanted any more: another floor, another project, a door instead of it.
+        void CancelPlacing()
+        {
+            _placingRun++;
+            _placingModel = false;
+        }
+
         public async void PlaceModel(string title, string url)
         {
             if (!Ready || _walls.Count == 0) { Fail("Спочатку побудуйте стіни квартири."); Version++; return; }
             if (_loadingModel || string.IsNullOrEmpty(url)) return;
+            UiEndDoorPick();
             EndCarry(false);
             SelectFurniture(null);
-            _loadingModel = true;
+            _placingModel = true;
+            int run = ++_placingRun;
             _error = false;
             _message = "Завантажуємо «" + title + "»…";
             Version++;
@@ -133,17 +149,19 @@ namespace VRoom
             {
                 var root = await LoadPiece(title, url);
                 if (this == null) return;
+                if (run != _placingRun) { _info.Remove(root); Destroy(root); return; }
                 BeginCarry(root, false);
-                _message = "«" + title + "»: клацніть, щоб поставити. , і . повертають, Esc: закінчити.";
+                _message = "«" + title + "»: клацніть, щоб поставити. R — повернути, Esc — закінчити.";
             }
             catch (Exception exception)
             {
+                if (run != _placingRun) return;
                 _error = true;
                 _message = "Не вдалося завантажити «" + title + "»: " + exception.Message;
             }
             finally
             {
-                _loadingModel = false;
+                if (run == _placingRun) _placingModel = false;
                 Version++;
             }
         }
@@ -182,6 +200,8 @@ namespace VRoom
                 foreach (var r in renderers) bounds.Encapsulate(r.bounds);
                 var local = new Bounds(root.transform.InverseTransformPoint(bounds.center), bounds.size);
 
+                if (IsMirror(title, local.size.z)) MirrorGlass.AddTo(root, _mirrorGlass, url);   // before the frame: only the model itself is searched
+
                 var info = new FurnitureInfo { Title = title, Url = url, Local = local };
                 info.Frame = MakeFrame(root.transform, local, out info.FrameMaterial);
                 _info[root] = info;
@@ -194,15 +214,37 @@ namespace VRoom
             }
         }
 
+        readonly Dictionary<string, Mesh> _mirrorGlass = new Dictionary<string, Mesh>();   // the glass of a mirror's model, by its address
+
+        // A thin piece called a mirror reflects the room.
+        bool IsMirror(string title, float deep)
+        {
+            string name = title.ToLowerInvariant();
+            if (deep > 0.25f || !(name.Contains("дзеркал") || name.Contains("зеркал") || name.Contains("mirror"))) return false;
+            MirrorGlass.HiddenByWall = IsHiddenByWall;
+            return true;
+        }
+
         // ---------------------------------------------------------------- saving in the project
 
         [Serializable] class Piece { public string title, url; public float x, z, angle, y; }
 
-        int _restoreToken;
-        int _restoring;
+        // The furniture of one floor. A floor keeps its own while the other one is worked on, and goes on downloading it.
+        sealed class FurnitureSet
+        {
+            public readonly List<GameObject> pieces = new List<GameObject>();
+            public List<Piece> restoring = new List<Piece>();   // the saved pieces that are not on the scene yet
+            public readonly List<Piece> failed = new List<Piece>();
+            public int token;
+            public Transform root;
+        }
+
+        FurnitureSet _set = new FurnitureSet();
+        object _restoreRun;   // the floor that downloads its furniture now: the other one waits, so no model is downloaded twice
+        List<Piece> _restoring { get => _set.restoring; set => _set.restoring = value; }
 
         /// <summary>True while the saved furniture of the opened project is still being downloaded.</summary>
-        bool FurnitureLoading => _restoring > 0;
+        bool FurnitureLoading => _restoring.Count > 0;
 
         List<Piece> CollectFurniture()
         {
@@ -210,45 +252,66 @@ namespace VRoom
             foreach (var piece in _furniture)
             {
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
-                var p = piece.transform.position;
-                list.Add(new Piece { title = info.Title, url = info.Url, x = p.x, y = p.y, z = p.z, angle = piece.transform.eulerAngles.y });
+                var p = piece.transform.localPosition;
+                list.Add(new Piece { title = info.Title, url = info.Url, x = p.x, y = p.y, z = p.z, angle = piece.transform.localEulerAngles.y });
             }
 
             list.AddRange(_failedPieces);   // pieces that could not be downloaded now (no connection) stay in the project
             return list;
         }
 
-        readonly List<Piece> _failedPieces = new List<Piece>();
+        /// <summary>All furniture of the open project: what stands on the scene and what is still being downloaded.</summary>
+        List<Piece> WholeFurniture()
+        {
+            var list = CollectFurniture();
+            list.AddRange(_restoring);
+            return list;
+        }
+
+        List<Piece> _failedPieces => _set.failed;
+
+        // A new piece of the floor that is worked on.
+        void AddPiece(GameObject piece)
+        {
+            piece.transform.SetParent(FloorRoot, true);
+            _furniture.Add(piece);
+        }
 
         // Removes all furniture of the project that was open (and stops restoring it).
         void ClearFurniture()
         {
-            _restoreToken++;
-            _restoring = 0;
-            _loadingModel = false;
+            _set.token++;
+            _restoring = new List<Piece>();
+            CancelPlacing();
             _failedPieces.Clear();
             if (_carry != null) { _info.Remove(_carry); Destroy(_carry); }
             _carry = null;
             _selFurniture = null;
             _hoverFurniture = null;
-            foreach (var piece in _furniture) { if (piece != null) Destroy(piece); }
+            foreach (var piece in _furniture) { if (piece == null) continue; _info.Remove(piece); _framed.Remove(piece); Destroy(piece); }
             _furniture.Clear();
-            _info.Clear();
-            _framed.Clear();
         }
 
         // Puts the saved furniture back, one piece after another (the same model is downloaded once).
         async void RestoreFurniture(List<Piece> saved)
         {
             if (saved == null || saved.Count == 0) return;
-            int token = ++_restoreToken;
+            var set = _set;   // the floor may be left while its pieces are still coming
+            int token = ++set.token;
             var pieces = new List<Piece>(saved);
-            _restoring = pieces.Count;
-            _loadingModel = true;
+            set.restoring = new List<Piece>(pieces);
             Version++;
             int failed = 0;
+            var run = new object();
             try
             {
+                while (_restoreRun != null)
+                {
+                    await System.Threading.Tasks.Task.Yield();
+                    if (this == null || token != set.token) return;
+                }
+
+                _restoreRun = run;
                 if (!AssetraCatalog.DeviceUrlsKnown)
                 {
                     try { await AssetraCatalog.LoadAsync(); } catch (Exception) { }   // so a piece saved with the light file plays the full one on a computer
@@ -258,25 +321,29 @@ namespace VRoom
                 {
                     GameObject root = null;
                     try { root = await LoadPiece(piece.title, AssetraCatalog.ForDevice(piece.url)); }
-                    catch (Exception exception) { failed++; _failedPieces.Add(piece); Debug.LogWarning("Не вдалося відновити «" + piece.title + "»: " + exception.Message); }
+                    catch (Exception exception) { Debug.LogWarning("Не вдалося відновити «" + piece.title + "»: " + exception.Message); }
                     if (this == null) return;
-                    if (token != _restoreToken) { if (root != null) { Destroy(root); } return; }
-                    if (root != null)
+                    if (token != set.token) { if (root != null) { _info.Remove(root); Destroy(root); } return; }
+                    if (root == null) { failed++; set.failed.Add(piece); }   // only of the restoring that still counts, or the piece would be saved twice
+                    else
                     {
-                        root.transform.SetPositionAndRotation(new Vector3(piece.x, piece.y, piece.z), Quaternion.Euler(0f, piece.angle, 0f));
-                        _furniture.Add(root);
+                        root.transform.SetParent(set.root, false);
+                        root.transform.localPosition = new Vector3(piece.x, piece.y, piece.z);
+                        root.transform.localRotation = Quaternion.Euler(0f, piece.angle, 0f);
+                        set.pieces.Add(root);
+                        if (set == _set) ShowPiece(root);
                     }
 
-                    _restoring--;
+                    set.restoring.RemoveAt(0);
                     Version++;
                 }
             }
             finally
             {
-                if (token == _restoreToken)
+                if (_restoreRun == run) _restoreRun = null;
+                if (token == set.token)
                 {
-                    _restoring = 0;
-                    _loadingModel = false;
+                    set.restoring.Clear();
                     if (failed > 0) { _error = true; _message = "Не вдалося відновити меблів: " + failed + "."; }
                     Save();   // the restored furniture (e.g. after Undo) is what the project keeps
                     Version++;
@@ -317,6 +384,7 @@ namespace VRoom
             var copy = Instantiate(source);
             copy.name = source.name;
             copy.transform.SetParent(transform, true);
+            MirrorGlass.Renew(copy);
             var old = _info[source];
             var frame = copy.transform.Find("SelectionFrame");
             if (frame != null) Destroy(frame.gameObject);
@@ -524,6 +592,8 @@ namespace VRoom
             Version++;
         }
 
+        const string PieceInTheWay = "Тут уже стоять інші меблі.";
+
         // May this piece stand where it is: inside the apartment, clear of the walls, clear of other furniture.
         bool CanStand(GameObject piece, out string reason)
         {
@@ -553,11 +623,13 @@ namespace VRoom
                 if (wall != null && Overlap(area, wall)) { reason = "Тут стіна."; return false; }
             }
 
+            if (StairsForbid(area)) { reason = _floorIndex == 0 ? "Тут сходи на 2 поверх." : "Тут сходи вниз."; return false; }
+
             foreach (var other in _furniture)
             {
                 if (other == null || other == piece) continue;
                 if (!SameHeight(piece, other)) continue;   // a piece hung high on a wall passes over the low ones, and the other way round
-                if (Overlap(area, Footprint(other))) { reason = "Тут уже стоять інші меблі."; return false; }
+                if (Overlap(area, Footprint(other))) { reason = PieceInTheWay; return false; }
             }
 
             return true;
@@ -570,6 +642,8 @@ namespace VRoom
         void BeginCarry(GameObject piece, bool existing)
         {
             _carry = piece;
+            Tidy(piece);
+            if (!existing) piece.transform.SetParent(FloorRoot, true);
             _carryExisting = existing;
             _carryBefore = existing ? Take() : null;   // how things were before the move, for Undo
             _carryFromPosition = piece.transform.position;
@@ -617,16 +691,17 @@ namespace VRoom
                 _selInner = -1;
                 _selOp = false;
                 _error = false;
-                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити. R або , . повертають на 90°; права кнопка та тягніння повертає вільно; затисніть Ctrl і рухайте мишку вгору-вниз, щоб підняти чи опустити (або PageUp/PageDown); Delete видаляє.";
+                _message = "Вибрано «" + SelectedFurnitureName + "». Клацніть, щоб перемістити.\nR — повернути на 90°, права кнопка й тягніння — вільно.\nCtrl і мишка вгору-вниз — підняти чи опустити, Delete — видалити.";
             }
 
             Version++;
         }
 
-        void DeleteFurniture(GameObject piece)
+        /// <param name="remember">false for the second and later pieces of one command, so that one undo brings them all back.</param>
+        void DeleteFurniture(GameObject piece, bool remember = true)
         {
             string name = _info.TryGetValue(piece, out var info) ? info.Title : "";
-            if (_carry == piece && _carryExisting && _carryBefore != null) PushSnapshot(_carryBefore); else PushUndo();
+            if (remember) { if (_carry == piece && _carryExisting && _carryBefore != null) PushSnapshot(_carryBefore); else PushUndo(); }
             if (_carry == piece) _carry = null;
             if (_selFurniture == piece) _selFurniture = null;
             if (_hoverFurniture == piece) _hoverFurniture = null;
@@ -794,7 +869,7 @@ namespace VRoom
 
         void PlacementGUI()
         {
-            if (_furniture.Count == 0 && _carry == null) return;
+            if (_doorPick != null || (_furniture.Count == 0 && _carry == null)) return;   // while a door is being hung the furniture waits
             var cam = Camera.main;
             if (cam == null) return;
             var e = Event.current;
@@ -850,7 +925,7 @@ namespace VRoom
                 }
                 else
                 {
-                    _hoverFurniture = canPick && !overUi ? PickFurniture(ray) : null;
+                    _hoverFurniture = canPick && !overUi && !InfTakesClick(cam, e.mousePosition, s) ? PickFurniture(ray) : null;
                 }
 
                 RefreshFrames();
@@ -953,7 +1028,7 @@ namespace VRoom
                     // put down: one piece per pick, nothing stays on the cursor
                     var placed = _carry;
                     PushUndo();
-                    _furniture.Add(placed);
+                    AddPiece(placed);
                     Save();
                     _error = false;
                     _message = "«" + _info[placed].Title + "» поставлено. Права кнопка миші на меблях: повернути або видалити.";
@@ -990,6 +1065,12 @@ namespace VRoom
             }
 
             if (e.button != 0 || !canPick) return;
+            if (InfTakesClick(cam, e.mousePosition, s))
+            {
+                if (_selFurniture != null) SelectFurniture(null);
+                return;   // InfraGUI takes it
+            }
+
             var picked = PickFurniture(ray);
             if (picked != null)
             {

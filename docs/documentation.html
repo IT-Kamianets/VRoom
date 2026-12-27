@@ -105,13 +105,15 @@ th{background:#171428;color:#ddd3ff}
 <p><code>scene</code> — коректний документ <b>3d-scene-schema 1.1.0</b>, тож його покаже будь-який переглядач ITKP. Крім того, кожен об’єкт має поля редактора в <code>metadata.properties.vroom</code> — <b>точно як у C#-класах</b>: ті самі імена, площина плану, одиниці. Це джерело істини: обидва застосунки відновлюють проєкт лише з них.</p>
 <table>
 <tr><th>id</th><th>type</th><th><code>metadata.properties.vroom</code></th></tr>
-<tr><td><code>vroom-apartment</code></td><td>GROUP</td><td><code>{ format, closed, ox, oz, h0, infraMode, coachSeen }</code></td></tr>
+<tr><td><code>vroom-apartment</code></td><td>GROUP</td><td><code>{ format, floors, closed, ox, oz, h0, infraMode, coachSeen }</code></td></tr>
 <tr><td><code>wall-{i}</code></td><td>WALL_FACE</td><td><code>{ part: "exterior", index, width, height, angle }</code></td></tr>
 <tr><td><code>inner-{i}</code></td><td>WALL_FACE</td><td><code>{ part: "inner", index, x1, z1, x2, z2, height, thickness }</code></td></tr>
-<tr><td><code>{wallId}-op-{k}</code></td><td>DOOR_FRAME / WINDOW_FRAME</td><td><code>{ part: "opening", index, pos, width, sill, height, window, closed, hingeEnd, swingBack }</code></td></tr>
+<tr><td><code>{wallId}-op-{k}</code></td><td>DOOR_FRAME / WINDOW_FRAME</td><td><code>{ part: "opening", index, pos, width, sill, height, window, closed, hingeEnd, swingBack, style }</code>: <code>style</code> — модель дверей: назва файлу з <code>StreamingAssets/Doors</code> (classic, loft…) або адреса моделі Assetra; без нього двері звичайні</td></tr>
 <tr><td><code>room-{i}</code></td><td>ROOM</td><td><code>{ part: "room", index, x, z, name }</code></td></tr>
 <tr><td><code>piece-{i}</code></td><td>PROP</td><td><code>{ part: "piece", index, title, url, x, y, z, angle }</code> (+ <code>asset</code>)</td></tr>
 <tr><td><code>infra-{id}</code></td><td>MARKER</td><td><code>{ part: "infra", id, net, kind, x, z, h, nx, nz, w }</code></td></tr>
+<tr><td><code>vroom-upper</code></td><td>GROUP</td><td><code>{ part: "upper", closed, ox, oz, h0, infraMode, infraSig, infraManual, finFloor, finWall, finCeiling, finTurn }</code> — 2 поверх, піднятий на його висоту. Його частини мають ті самі поля, але <code>id</code> і <code>part</code> з префіксом <code>upper-</code> (<code>upper-wall-0</code>, <code>"upper-exterior"</code>), а <code>y</code> і <code>h</code> рахуються від підлоги 2 поверху</td></tr>
+<tr><td><code>stairs</code></td><td>OTHER</td><td><code>{ part: "stairs", shape, x, z, angle, width, mirror, steep }</code>: <code>shape</code> 0 прямі, 1 з поворотом, 2 подвійні; steep — крутіші сходинки (до 20 см), коли пологим не вистачає місця; x, z — середина на плані, angle — напрям першої сходинки</td></tr>
 <tr><td><code>floor</code></td><td>FLOOR</td><td>немає: похідна від стін, тег <code>vroom:derived</code>, читачі її пропускають</td></tr>
 </table>
 <h3>Координати</h3>
@@ -122,6 +124,7 @@ th{background:#171428;color:#ddd3ff}
 <li>Зовнішні стіни — <code>part == "exterior"</code> за <code>index</code>; внутрішні — <code>"inner"</code>.</li>
 <li>Прорізи — <code>part == "opening"</code>, згруповані за <code>parentId</code> (id стіни), за <code>index</code>.</li>
 <li>Кімнати та меблі — <code>"room"</code> / <code>"piece"</code> за <code>index</code>; мережі — <code>"infra"</code> за <code>id</code>.</li>
+<li>2 поверх є, якщо є і <code>vroom-upper</code>, і <code>stairs</code>; читається так само, з префіксом <code>upper-</code>. Якщо в <code>vroom-apartment</code> немає <code>floors</code>, сцену записала версія без 2 поверху: застосунок лишає той 2 поверх, що вже має.</li>
 <li>Об’єкти без <code>metadata.properties.vroom</code> пропускаються. Відсутнє число бере значення C#: висота стіни 2.7, кут 90, товщина внутрішньої 0.12, двері 0.9 × 2.1, решта 0 або false.</li>
 </ol>
 <p class="muted">У застосунку це <code>Assets/VRoom/Scripts/ApartmentWallBuilder.Scene.cs</code> (перетворення) і <code>VroomCloud.cs</code> (Firestore).</p>

@@ -10,18 +10,18 @@ namespace VRoom
     {
         GameObject _warnDialog;
         RectTransform _warnArt;
-        static readonly string[] WarnArt = { "warn_electric", "warn_water", "warn_hvac", "warn_gas", "warn_low" };
-        static readonly string[] WarnBadge = { "Електрика", "Сантехніка", "ОВК", "Газ", "Слабкострумові мережі" };
+        static readonly string[] WarnArt = { "warn_electric", "warn_water", "warn_hvac", "warn_gas", "warn_low", "" };
+        static readonly string[] WarnBadge = { "Електрика", "Сантехніка", "ОВК", "Газ", "Слабкострумові мережі", "Меблі та двері" };
         static readonly string[] WarnTitles =
         {
             "Порушення правил електромереж", "Порушення правил сантехніки", "Порушення правил ОВК",
-            "Порушення правил для газових мереж", "Порушення правил слабкострумових мереж"
+            "Порушення правил для газових мереж", "Порушення правил слабкострумових мереж", "Меблі заважають дверям"
         };
 
         void UpdateWarnDialog()
         {
             bool pending = !string.IsNullOrEmpty(_b.InfraPending);
-            if (pending && _warnDialog == null) ShowWarnDialog(Mathf.Clamp(_b.InfraPendingNet, 0, 4), _b.InfraPending, _b.InfraPendingHint);
+            if (pending && _warnDialog == null) ShowWarnDialog(Mathf.Clamp(_b.InfraPendingNet, 0, 5), _b.InfraPending, _b.InfraPendingHint);
             else if (!pending && _warnDialog != null) CloseWarnDialog();
             if (_warnArt != null) _warnArt.anchoredPosition = new Vector2(0f, Mathf.Sin(Time.unscaledTime * 2.2f) * 7f);
         }
@@ -48,14 +48,23 @@ namespace VRoom
             var group = _warnDialog.AddComponent<CanvasGroup>();
             group.alpha = 0f;
 
-            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-520f, -230f), new Vector2(520f, 230f));
+            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-520f, _b.InfraPendingFix != "" ? -268f : -230f), new Vector2(520f, _b.InfraPendingFix != "" ? 268f : 230f));
             Fill(card, new Color(0.95f, 0.93f, 1f), true);
 
             // the picture of the section, floating gently
             var slot = MakeRect("Picture Slot", card, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(34f, -170f), new Vector2(374f, 170f));
             var art = MakeRect("Picture", slot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-170f, -170f), new Vector2(170f, 170f));
-            var tex = Resources.Load<Texture2D>("Warn/" + WarnArt[net]);
-            if (tex != null)
+            var tex = WarnArt[net].Length > 0 ? Resources.Load<Texture2D>("Warn/" + WarnArt[net]) : null;
+            if (tex == null)
+            {
+                var img = art.gameObject.AddComponent<Image>();
+                img.sprite = Icon(RailIcons[1][0]);
+                img.color = purple;
+                img.preserveAspect = true;
+                img.raycastTarget = false;
+                art.localScale = Vector3.one * 0.6f;
+            }
+            else
             {
                 var img = art.gameObject.AddComponent<Image>();
                 img.sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
@@ -111,8 +120,10 @@ namespace VRoom
             hintText.rectTransform.offsetMin = new Vector2(64f, 4f);
             hintText.rectTransform.offsetMax = new Vector2(-12f, -4f);
 
+            bool fix = _b.InfraPendingFix != "";
+            if (fix) Btn(body, _b.InfraPendingFix, 62f, purple, Color.white, () => _b.InfraFix(), 22f);
             var buttons = Row(body, 62f, 18f);
-            Btn(buttons, "ОК (ігнорувати)", 62f, purple, Color.white, () => _b.InfraKeep(), 22f);
+            Btn(buttons, fix ? "Залишити як є" : "ОК (ігнорувати)", 62f, fix ? Color.white : purple, fix ? navy : Color.white, () => _b.InfraKeep(), 22f);
             Btn(buttons, "Повернути як було", 62f, Color.white, navy, () => _b.InfraRevert(), 21f);
 
             // the cross = go back

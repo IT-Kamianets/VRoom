@@ -20,12 +20,13 @@ namespace VRoom
         {
             public Vector2 point;                 // where the name is written (inside the room)
             public float area;                    // square metres
+            public float wide;                    // how much free room there is to the left and right of that point, metres
             public string name = "";
             public readonly List<int> labels = new List<int>();   // indexes in _roomLabels that lie in this room
         }
 
         List<RoomLabel> _roomLabels = new List<RoomLabel>();
-        readonly List<Room> _rooms = new List<Room>();
+        List<Room> _rooms = new List<Room>();
         int _roomEdit = -1;      // the room whose name is being typed on the plan
         string _roomText = "", _roomOriginal = "";
         bool _roomFocus;
@@ -194,6 +195,7 @@ namespace VRoom
                 fill++;
             }
 
+            var stairs = _hasUpper && _stairs != null ? ThePlan() : null;
             for (int f = 0; f < fill; f++)
             {
                 float area = cells[f] * cell * cell + edges[f] * cell * margin;
@@ -206,11 +208,16 @@ namespace VRoom
                 {
                     double dx = m % nx - cx, dy = m / nx - cy;
                     double dd = dx * dx + dy * dy;
+                    // the name keeps off the stairs, and "the middle of the room" is a place where one can stand
+                    if (stairs != null && StairsNear(stairs, lo + new Vector2((m % nx + 0.5f) * cell, (m / nx + 0.5f) * cell), 0.45f)) dd += 1e6;
                     if (dd < bestD) { bestD = dd; best = m; }
                 }
 
                 roomOf[f] = _rooms.Count;
-                _rooms.Add(new Room { area = area, point = lo + new Vector2((best % nx + 0.5f) * cell, (best / nx + 0.5f) * cell) });
+                int run = 1;
+                for (int i = best - 1; i >= 0 && i % nx != nx - 1 && state[i] == f; i--) run++;
+                for (int i = best + 1; i < state.Length && i % nx != 0 && state[i] == f; i++) run++;
+                _rooms.Add(new Room { area = area, wide = run * cell, point = lo + new Vector2((best % nx + 0.5f) * cell, (best / nx + 0.5f) * cell) });
             }
 
             // the grid stays for the automatic infrastructure: which room every cell belongs to
@@ -235,11 +242,20 @@ namespace VRoom
 
         // ---------------------------------------------------------------- the plan: names on the rooms
 
+        // The whole "name the room" would run over the walls into the next room.
+        bool NarrowRoom(Camera cam, Room r, float s) => r.wide * Screen.height / Mathf.Max(0.01f, cam.orthographicSize * 2f) < 200f * s;
+
         Rect RoomChip(Camera cam, int i, float s)
         {
             var r = _rooms[i];
             var p = WorldToGui(cam, r.point);
-            if (r.name.Length == 0) return new Rect(p.x - 95f * s, p.y - 17f * s, 190f * s, 34f * s);
+            if (r.name.Length == 0)
+            {
+                float half = NarrowRoom(cam, r, s) ? 55f * s : 95f * s;
+                return new Rect(p.x - half, p.y - 17f * s, half * 2f, 34f * s);
+            }
+
+
             float w = Mathf.Max(120f, r.name.Length * 14f + 36f) * s;
             return new Rect(p.x - w * 0.5f, p.y - 28f * s, w, 56f * s);
         }
@@ -254,6 +270,7 @@ namespace VRoom
             {
                 if (i == _roomEdit || (!RoomsEditable && _rooms[i].name.Length == 0)) continue;
                 var rect = RoomChip(cam, i, s);
+                if (UnderMessage(rect)) continue;
                 bool hover = !overWindow && !quiet && rect.Contains(mouse);
                 var r = _rooms[i];
                 if (r.name.Length == 0)
@@ -261,7 +278,7 @@ namespace VRoom
                     Box(rect, hover ? new Color(0.66f, 0.50f, 1f, 0.95f) : new Color(0.58f, 0.40f, 0.96f, quiet ? 0.45f : 0.85f));
                     GUI.color = Color.white;
                     _planLabel.fontSize = Mathf.RoundToInt(15f * s);
-                    GUI.Label(rect, "+ Назвати кімнату", _planLabel);
+                    GUI.Label(rect, NarrowRoom(cam, r, s) ? "+ Назвати" : "+ Назвати кімнату", _planLabel);
                 }
                 else
                 {
@@ -364,7 +381,7 @@ namespace VRoom
         Vector2 SnapWallPoint(Camera cam, Vector2 raw, Vector2? origin, int skipInner, out int kind)
         {
             kind = 0;
-            float tol = 14f * (cam.orthographicSize * 2f / Screen.height);   // 14 screen pixels, in metres
+            float tol = 14f * (cam.orthographicSize * 2f / 900f);   // 14 pixels of a 900-high screen, in metres: the same reach on every screen
             Vector2 p = raw;
             Vector2? axis = null;
             if (origin.HasValue)
@@ -401,8 +418,21 @@ namespace VRoom
                 verts.Add(b);
             }
 
+            // on the second floor the walls of the first one draw the point too, so a wall can be put exactly over them
+            if (_floorIndex == 1)
+            {
+                foreach (var w in _other.inner)
+                {
+                    var a = new Vector2(w.x1, w.z1);
+                    var b = new Vector2(w.x2, w.z2);
+                    segs.Add(new[] { a, b });
+                    verts.Add(a);
+                    verts.Add(b);
+                }
+            }
+
             float bestV = tol;
-            Vector2? vertex = null;
+            Vector2? vertex = null, aside = null;   // aside: a corner a little off the straight line, taken only when no wall is met (it would tilt the wall)
             foreach (var v in verts)
             {
                 if (origin.HasValue && Vector2.Distance(v, origin.Value) < 0.05f) continue;
@@ -412,7 +442,7 @@ namespace VRoom
                     var rel = v - origin.Value;
                     float off = Mathf.Abs(rel.x * axis.Value.y - rel.y * axis.Value.x);   // how far the corner is from the straight line
                     if (off > tol) continue;
-                    dist = Mathf.Max(dist, 0f);
+                    if (off > 0.03f) { if (dist < tol && (!aside.HasValue || dist < Vector2.Distance(aside.Value, p))) aside = v; continue; }
                 }
 
                 if (dist < bestV) { bestV = dist; vertex = v; }
@@ -450,6 +480,7 @@ namespace VRoom
             }
 
             if (onWall.HasValue) { kind = 2; return onWall.Value; }
+            if (aside.HasValue) { kind = 1; return aside.Value; }
             return p;
         }
 

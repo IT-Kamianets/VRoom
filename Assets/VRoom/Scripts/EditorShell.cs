@@ -67,6 +67,7 @@ namespace VRoom
         string _lastMessage = "";
         string _rightSignature = "";
         float _toastUntil;
+        readonly Vector3[] _toastCorners = new Vector3[4];
         DateTime _updated = DateTime.Now;
         int _confirmDelete = -1;
         string _newProjectName = "";
@@ -180,6 +181,7 @@ namespace VRoom
             _rightBody = Stack(right, "Right Body", 14f, new RectOffset(24, 24, 24, 24));
             Stretch(_rightBody);
             BuildToolbar();
+            BuildFloorMenu();
             BuildBottomBar();
             BuildToast();
             ShowPage(_page);
@@ -202,6 +204,8 @@ namespace VRoom
             _confirmDialog = _quitDialog = null;
             _furnMenu = null;
             _furnMenuSignature = "";
+            _stairsMenu = null;
+            _stairsMenuSignature = "";
             _b.HideGuiOverlay = false;
             // nothing but the colours changes: the side panel, the page and the open menu stay as they were
             bool menuWasOpen = _accountMenu != null;
@@ -236,6 +240,7 @@ namespace VRoom
             }
 
             UpdateFurnitureMenu();
+            UpdateStairsMenu();
             UpdateWarnDialog();
             UpdateCoach();
             UpdateTips();
@@ -259,7 +264,8 @@ namespace VRoom
                 {
                     _toast.text = _lastMessage;
                     _toast.color = _b.MessageIsError ? Bad : Good;
-                    _toastUntil = Time.unscaledTime + 6f;
+                    _toastUntil = Time.unscaledTime + ToastSeconds(_lastMessage);
+                    FitToast();
                 }
             }
 
@@ -270,7 +276,16 @@ namespace VRoom
                 // properties panel removed
             }
 
-            _toast.transform.parent.gameObject.SetActive(Time.unscaledTime < _toastUntil);
+            PlaceFloorMenu();
+            var toastBox = (RectTransform)_toast.transform.parent;
+            toastBox.gameObject.SetActive(Time.unscaledTime < _toastUntil);
+            toastBox.anchoredPosition = new Vector2(SideWidth * 0.5f, toastBox.anchoredPosition.y);   // in the middle of the apartment view, never over the panel
+            if (toastBox.gameObject.activeSelf)
+            {
+                toastBox.GetWorldCorners(_toastCorners);   // the canvas is an overlay: these are screen pixels
+                _b.MessageArea = new Rect(_toastCorners[0].x, Screen.height - _toastCorners[2].y, _toastCorners[2].x - _toastCorners[0].x, _toastCorners[2].y - _toastCorners[0].y);
+            }
+            else _b.MessageArea = Rect.zero;
             if (_undoButton != null) _undoButton.interactable = _b.CanUndo;
             if (_redoButton != null) _redoButton.interactable = _b.CanRedo;
         }
@@ -285,6 +300,7 @@ namespace VRoom
         void OnDestroy()
         {
             VoiceStopSafe();
+            FramePacer.ModelThinking = false;
             if (_b != null) _b.UseShell = false;
         }
 
@@ -296,7 +312,17 @@ namespace VRoom
             float k = _canvas.scaleFactor;
             float x0 = SideWidth * k / Screen.width;
             // in the 2D plan the furniture window takes its own strip, so it never lies over the numbers of the plan
-            float furn = _furnMenu != null && _b != null && _b.Plan2D ? 352f : 0f;
+            float furn = (_furnMenu != null || _stairsMenu != null) && _b != null && _b.Plan2D ? 352f : 0f;
+            if (furn > 0f && _dock == null)
+            {
+                // the strip beside the plan has no picture of its own: without a cover the last frame would stay there
+                var dock = MakeRect("Window Strip", Root, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-furn, BottomH), new Vector2(0f, -TopH));
+                dock.SetAsFirstSibling();
+                Fill(dock, Bg, false);
+                _dock = dock.gameObject;
+            }
+
+            if (_dock != null) _dock.SetActive(furn > 0f);
             float x1 = 1f - (RightW + (_coachRoot != null ? CoachDock : 0f) + furn) * k / Screen.width;
             float y0 = BottomH * k / Screen.height;
             float y1 = 1f - (TopH + ToolbarH) * k / Screen.height;
@@ -708,7 +734,7 @@ namespace VRoom
                 im.raycastTarget = false;
                 var label = b.GetComponentInChildren<TMP_Text>();
                 label.text = RailNames[_tab][i];
-                label.fontSize = 18f;
+                label.fontSize = label.text.Length >= 10 && label.text.IndexOf('-') < 0 ? 16f : 18f;   // a long word has to fit without a break
                 label.alignment = TextAlignmentOptions.Bottom;
                 label.rectTransform.offsetMin = new Vector2(0f, 8f);
                 _railButtons.Add(b);
@@ -730,8 +756,114 @@ namespace VRoom
             layout.childAlignment = TextAnchor.MiddleLeft;
 
             _twoD = ToolbarButton(group, "2D", 90f, PanelHi, TextC, () => _b.SetPlan(true));
-            _threeD = ToolbarButton(group, "3D", 90f, Accent, Color.white, () => { _b.SetPlan(false); if (_b.ViewModeIndex == 0) _b.SetViewMode(1); });   // 3D: look around, turn the apartment
+            _threeD = ToolbarButton(group, "3D", 90f, Accent, Color.white, () => { bool again = !_b.Plan2D && _b.ViewModeIndex == 1; _b.SetPlan(false); if (_b.ViewModeIndex == 0 || again) _b.SetViewMode(1); });   // pressed again: the apartment comes back to the middle.   // 3D: look around, turn the apartment
+
         }
+
+        // The second floor starts with the outer walls of the first one, so the work there begins with its rooms.
+        void GoToFloor(int floor)
+        {
+            _b.UiGoToFloor(floor);
+            if (_b.FloorIndex != 1 || _b.InnerCount > 0 || _page != Page.EditWalls || _step != 1) return;
+            GoToStep(2);
+            _b.Tell("Зовнішні стіни й вікна тут такі, як на 1 поверсі. Намалюйте внутрішні стіни: протягніть мишкою від стіни до стіни.");
+        }
+
+        // The place of the stairs is chosen on the walls page, on the plan.
+        void AddSecondFloor()
+        {
+            if (!_b.Ready) return;
+            if (_page != Page.EditWalls) ShowPage(Page.EditWalls);
+            GoToStep(1);
+            _b.UiAddUpper();
+        }
+
+        // ---------------------------------------------------------------- the window of the stairs
+
+        GameObject _stairsMenu, _dock;
+        bool _stairsAsked;
+        string _stairsProblem = "";
+        string _stairsMenuSignature = "";
+
+        void UpdateStairsMenu()
+        {
+            if (_b.StairsAsk != "" && _confirmDialog == null && !_stairsAsked)
+            {
+                _stairsAsked = true;
+                Confirm("Пересунути меблі?", "Сходам тут заважають: " + _b.StairsAsk + ". Програма пересуне їх у тій самій кімнаті, а що не вміститься, прибере. Повернути все можна стрілкою «назад».", "Пересунути й поставити", Accent, () => _b.UiStairsAnswer(true));
+            }
+            else if (_stairsAsked && _confirmDialog == null)
+            {
+                _stairsAsked = false;
+                if (_b.StairsAsk != "") _b.UiStairsAnswer(false);   // closed without a yes
+            }
+
+            // the plan was changed so that the stairs do not fit any more: their window opens and says why
+            string problem = _b.Ready ? _b.StairsProblem : "";
+            if (problem != _stairsProblem && !_b.StairsPlacing)
+            {
+                _stairsProblem = problem;
+                if (problem != "") _b.UiStairsShow();
+            }
+
+            string signature = _b.Ready ? _b.StairsCardSignature : "";
+            if (signature == _stairsMenuSignature) return;
+            _stairsMenuSignature = signature;
+            if (_stairsMenu != null) Destroy(_stairsMenu);
+            _stairsMenu = null;
+            if (signature == "") { UpdateViewport(); return; }
+
+            bool placing = _b.StairsPlacing;
+            string wrong = placing ? _b.StairsPlaceReason : _b.StairsProblem;
+            var card = MakeRect("Stairs Window", Root, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-344f, -(TopH + 634f)), new Vector2(-24f, -(TopH + 24f)));
+            _stairsMenu = card.gameObject;
+            UpdateViewport();
+            Fill(card, Panel, true);
+            var body = Stack(card, "Body", 10f, new RectOffset(22, 22, 20, 20));
+            Stretch(body);
+            Heading(body, "Сходи", 24f, TextC, () => "Виберіть форму й ширину, наведіть сходи на місце й клацніть. Зелені — поміщаються, червоні — ні. R повертає, біля стіни сходи стають упритул. Меблі й розетки на сходах і перед ними не ставляться.", 34f, false);
+            Text(body, wrong != "" ? char.ToUpper(wrong[0]) + wrong.Substring(1) : placing ? "Тут поміщаються" : "Сходи стоять правильно", 17f, wrong == "" ? Good : placing && _b.StairsPlaceIsGood ? Hex("C77A0A") : Bad, FontStyles.Bold, TextAlignmentOptions.Left, 46f);
+            Text(body, "Форма", 17f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 22f);
+            var shapes = Row(body, 44f, 8f);
+            string[] names = { "Прямі", "Кутові", "Подвійні" };
+            string[] tips = { "Один прямий марш.", "Два марші з поворотом на 90° (буква Г).", "Два марші поруч, з розворотом (буква П): найкоротші." };
+            for (int i = 0; i < 3; i++)
+            {
+                int shape = i;
+                bool on = _b.StairsShape == i;
+                Tip(Btn(shapes, names[i], 44f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.UiStairsShape(shape), 15f), tips[i]);
+            }
+
+            Text(body, "Ширина маршу, м", 17f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 22f);
+            var widths = Row(body, 44f, 8f);
+            foreach (float width in new[] { 0.8f, 0.9f, 1f, 1.2f })
+            {
+                float w = width;
+                bool on = Mathf.Abs(_b.StairsWidth - w) < 0.01f;
+                Btn(widths, w.ToString("0.0", CultureInfo.InvariantCulture), 44f, on ? AccentDim : PanelHi, on ? Accent : TextC, () => _b.UiStairsWidth(w), 17f);
+            }
+
+            var turns = Row(body, 44f, 8f);
+            Tip(Btn(turns, "Повернути", 44f, PanelHi, TextC, () => _b.UiStairsTurn(), 16f), "Повертає сходи на 90° (клавіша R).");
+            Tip(Btn(turns, "Віддзеркалити", 44f, PanelHi, TextC, () => _b.UiStairsMirror(), 16f), "Поворот сходів — в інший бік.");
+            if (placing)
+            {
+                Tip(Btn(body, "Знайти місце", 46f, PanelHi, TextC, () => _b.UiStairsFind(), 18f), "Програма сама знайде вільне місце біля стіни.");
+                Btn(body, "Поставити тут", 52f, Accent, Color.white, () => _b.UiStairsPut(), 20f).interactable = _b.StairsPlaceIsGood;
+                Btn(body, "Скасувати", 46f, PanelHi, Muted, () => _b.UiStairsClose(), 18f);
+            }
+            else
+            {
+                bool below = _b.FloorIndex == 0;
+                Btn(body, below ? "Перейти на 2 поверх →" : "← Перейти на 1 поверх", 52f, Accent, Color.white, () => GoToFloor(below ? 1 : 0), 18f);
+                Tip(Btn(body, "Перенести", 46f, PanelHi, TextC, () => { if (_page != Page.EditWalls) ShowPage(Page.EditWalls); _b.UiStairsMove(); }, 18f), "Сходи знову стануть на курсор: клацніть нове місце.");
+                Btn(body, "Прибрати 2 поверх", 46f, PanelHi, Bad, AskRemoveUpper, 18f);
+                Btn(body, "Закрити", 46f, PanelHi, Muted, () => _b.UiStairsClose(), 18f);
+            }
+        }
+
+        void AskRemoveUpper() =>
+            Confirm("Прибрати 2 поверх?", "Разом зі сходами зникне все, що на ньому є: " + _b.UpperSummary + ". Повернути можна стрілкою «назад» на 1 поверсі.", "Так, прибрати", Hex("D64545"), () => _b.UiRemoveUpper());
 
         RectTransform _topBar;
 
@@ -1076,8 +1208,8 @@ namespace VRoom
             _toast = Text(box, "", 24f, Good, FontStyles.Normal, TextAlignmentOptions.Center);
             _toast.rectTransform.anchorMin = Vector2.zero;
             _toast.rectTransform.anchorMax = Vector2.one;
-            _toast.rectTransform.offsetMin = new Vector2(20f, 8f);
-            _toast.rectTransform.offsetMax = new Vector2(-20f, -8f);
+            _toast.rectTransform.offsetMin = new Vector2(28f, 14f);
+            _toast.rectTransform.offsetMax = new Vector2(-28f, -14f);
             box.gameObject.SetActive(false);
         }
 
@@ -1085,7 +1217,21 @@ namespace VRoom
         {
             _toast.text = text;
             _toast.color = TextC;
-            _toastUntil = Time.unscaledTime + 4f;
+            _toastUntil = Time.unscaledTime + Mathf.Max(4f, ToastSeconds(text) - 2f);
+            FitToast();
+        }
+
+        // a long text stays long enough to be read
+        static float ToastSeconds(string text) => Mathf.Clamp(3f + text.Length / 16f, 6f, 16f);
+
+        // The box is as high as its text needs and never wider than the apartment view beside the panel; it grows upwards.
+        void FitToast()
+        {
+            var box = (RectTransform)_toast.transform.parent;
+            float width = Mathf.Min(920f, ((RectTransform)Root).rect.width - SideWidth - 48f);
+            float height = Mathf.Max(76f, _toast.GetPreferredValues(_toast.text, width - 56f, 0f).y + 32f);
+            box.offsetMin = new Vector2(-width * 0.5f, BottomH + 24f);
+            box.offsetMax = new Vector2(width * 0.5f, BottomH + 24f + height);
         }
 
         // ---------------------------------------------------------------- navigation: two modes, three pages each
@@ -1170,6 +1316,7 @@ namespace VRoom
             _b.SetFinishPage(page == Page.EditFinish);
             _b.SetLayerView(page == Page.ViewTech || page == Page.EditTech ? 1 : page == Page.ViewEmpty ? 2 : 0);
             if (page != Page.EditTech) _b.InfraSetEditNet(-1);
+            if (page != Page.EditFurniture) _b.UiEndDoorPick();
 
             if (_b.Ready && _stepProject != null) _b.SetEditStage(page == Page.EditWalls ? _step : 0);
 
@@ -1208,6 +1355,7 @@ namespace VRoom
             {
                 Tint(_twoD, _b.Plan2D ? Accent : PanelHi, _b.Plan2D ? Color.white : TextC);
                 Tint(_threeD, _b.Plan2D ? PanelHi : Accent, _b.Plan2D ? TextC : Color.white);
+                RefreshFloorMenu();
             }
         }
 
@@ -1300,7 +1448,7 @@ namespace VRoom
             }
 
             return _step + "|" + _b.Guiding + "|" + _b.ActiveTool + "|" + _b.SelectionSignature + "|" + fields + "|" + _b.Closed + "|" + _b.WallCount + "|" +
-                   _b.InnerCount + "|" + _b.OpeningCount(false) + "|" + _b.OpeningCount(true) + "|" + _b.RoomSignature;
+                   _b.InnerCount + "|" + _b.HasSecondFloor + _b.FloorIndex + "|" + _b.OpeningCount(false) + "|" + _b.OpeningCount(true) + "|" + _b.RoomSignature;
         }
 
         void BuildRoom()
@@ -1404,12 +1552,14 @@ namespace VRoom
             }
             else
             {
-                Text(_leftBody, "Контур замкнено: " + _b.WallCount + " стін, " + _b.Area.ToString("0.0", CultureInfo.InvariantCulture) + " м²", 20f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
+                Text(_leftBody, "Контур замкнено: " + ApartmentWallBuilder.WallsText(_b.WallCount) + ", " + _b.Area.ToString("0.0", CultureInfo.InvariantCulture) + " м²", 20f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 56f);
                 Btn(_leftBody, "Прибрати останню стіну", 46f, PanelHi, TextC, () => _b.UiDeleteLast(), 17f);
+                Tip(Btn(_leftBody, _b.HasSecondFloor ? "Сходи й 2 поверх" : "+ 2 поверх і сходи", 56f, AccentDim, Accent, AddSecondFloor, 19f),
+                    _b.HasSecondFloor ? "Перенести сходи, змінити їхню форму чи ширину, прибрати 2 поверх." : "Додає 2 поверх із таким самим контуром. Спершу виберіть, де будуть сходи.");
             }
 
             Tip(Btn(_leftBody, "Готова квартира 3А: все одразу", 56f, AccentDim, Accent, AskReadyFlat, 17f), "Одразу будує приклад квартири (стіни, двері та вікна), щоб побачити, як усе працює. Те, що вже накреслено, буде замінено; повернути можна стрілкою «назад».");
-            if (_b.WallCount > 0) Tip(Btn(_leftBody, "Стерти все", 44f, PanelHi, Bad, () => _b.UiEraseAll(), 17f), "Стирає весь проєкт. Повернути можна стрілкою «назад» угорі.");
+            if (_b.WallCount > 0) Tip(Btn(_leftBody, "Стерти все", 44f, PanelHi, Bad, () => _b.UiEraseAll(), 17f), "Стирає весь проєкт: стіни, меблі, мережі та оздоблення. Повернути можна стрілкою «назад» угорі.");
             StepFooter(0, _b.Closed ? "Далі: внутрішні стіни →" : "Спочатку замкніть контур", () => GoToStep(2), _b.Closed);
         }
 
@@ -1480,7 +1630,7 @@ namespace VRoom
             }
             else
             {
-                Text(_leftBody, "Усі " + total + " стін побудовано!", 26f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 80f);
+                Text(_leftBody, "Усі стіни побудовано: " + total + "!", 26f, Good, FontStyles.Bold, TextAlignmentOptions.Left, 80f);
             }
 
             Btn(_leftBody, "Закінчити навчання", 44f, PanelHi, Muted, () => { _b.StopGuide(); _b.UiSetTool(0); BuildLeft(); }, 16f);
@@ -1520,6 +1670,7 @@ namespace VRoom
                 else FieldPair("Висота, м", oh, v => oh = v, null, null, null);
                 if (!window)
                 {
+                    Tip(Btn(_leftBody, "Модель: " + _b.SelectedDoorModel, 44f, PanelHi, TextC, () => { _catalogKind = DoorCatalog.Kind; _catalogSearch = ""; ShowPage(Page.EditFurniture); }, 17f), "Модель цих дверей. Натисніть, щоб вибрати іншу в каталозі.");
                     Tip(Btn(_leftBody, _b.SelectedDoorClosed ? "Відчинити двері" : "Зачинити двері", 46f, Accent, Color.white, () => { _b.UiToggleSelectedDoor(); BuildLeft(); }, 19f), "Відчиняє чи зачиняє двері. У 3D те саме робить клацання по дверях, а в режимі ходьби клавіша E.");
                     Tip(Btn(_leftBody, "Петлі з іншого боку", 44f, PanelHi, TextC, () => { _b.UiFlipSelectedHinge(); BuildLeft(); }, 18f), "Переставляє петлі на інший край отвору.");
                     Tip(Btn(_leftBody, "Відкривати в інший бік", 44f, PanelHi, TextC, () => { _b.UiFlipSelectedSwing(); BuildLeft(); }, 18f), "Двері відкриватимуться в кімнату з другого боку стіни.");
@@ -1592,10 +1743,19 @@ namespace VRoom
                 "R: повернути; Shift: ставити ще; Alt: вільно, без прилипання; Esc: скасувати.\n\n" +
                 "Клацніть меблі в квартирі: вони підсвітяться, клік підніме їх, щоб перемістити. " +
                 "Права кнопка миші, затиснута на меблях, і рух убік повертають їх; простий клік правою відкриває маленьке вікно (висота, видалення).");
+            KeepCatalogPlace();
             if (_b.FurnitureSelected)
             {
                 Text(_leftBody, "Вибрано: " + _b.SelectedFurnitureName, 21f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 30f);
                 Btn(_leftBody, "Видалити меблі", 48f, Panel, Bad, () => { _b.UiDeleteFurniture(); BuildLeft(); }, 21f);
+            }
+
+            if (_b.DoorPicking)
+            {
+                Text(_leftBody, _b.DoorPickTitle, 21f, Accent, FontStyles.Bold, TextAlignmentOptions.Left, 30f);
+                var row = Row(_leftBody, 48f, 8f);
+                Tip(Btn(row, "На всі двері", 48f, PanelHi, TextC, () => { _b.UiDoorEverywhere(); BuildLeft(); }, 19f), "Ставить ці двері в усі дверні отвори поверху. Щоб змінити одні двері, клацніть на них у квартирі.");
+                Btn(row, "Готово", 48f, Accent, Color.white, () => { _b.UiEndDoorPick(); BuildLeft(); }, 19f);
             }
 
             Field(_leftBody, "Пошук меблів...", _catalogSearch, 56f, v => { _catalogSearch = v; FillCatalog(); });
@@ -1631,6 +1791,7 @@ namespace VRoom
 
             if (_catalog == null && !_catalogLoading) LoadCatalog();
             FillCatalog();
+            BackToCatalogPlace();
         }
 
         async void LoadCatalog()
@@ -1639,11 +1800,12 @@ namespace VRoom
             try
             {
                 _catalog = await AssetraCatalog.LoadAsync();
+                DoorCatalog.AddTo(_catalog);
                 _catalogError = null;
             }
             catch (Exception exception)
             {
-                _catalog = null;
+                _catalog = new List<AssetraCatalog.Item>(DoorCatalog.Items);   // the doors come with the program
                 _catalogError = exception.Message;
             }
             finally
@@ -1661,14 +1823,15 @@ namespace VRoom
             string status;
             if (_catalogLoading) status = "Завантажуємо каталог Assetra…";
             else if (_catalogError != null) status = "Не вдалося завантажити каталог: " + _catalogError;
-            else if (_catalog == null || _catalog.Count == 0) status = "У Assetra поки немає моделей для VRoom: позначте колекцію «також у VRoom» на сайті.";
-            else status = "Моделі Assetra: " + _catalog.Count;   // how to place them is in the hint of the title
+            else if (_catalog == null || _catalog.Count <= DoorCatalog.Items.Count) status = "У Assetra поки немає моделей для VRoom: позначте колекцію «також у VRoom» на сайті.";
+            else status = "Моделі Assetra: " + (_catalog.Count - DoorCatalog.Items.Count) + "  ·  двері: " + DoorCatalog.Items.Count;   // how to place them is in the hint of the title
             if (_catalogStatus != null) _catalogStatus.text = status;
             RebuildKinds();
             string search = (_catalogSearch ?? "").Trim();
 
             if (_catalog == null) return;
 
+            int found = 0;
             foreach (var item in _catalog)
             {
                 if (search.Length > 0
@@ -1677,8 +1840,16 @@ namespace VRoom
 
                 if (_catalogKind.Length > 0 && KindOf(item.Title) != _catalogKind) continue;
                 var captured = item;
-                AddCatalogCard(item.Title, item.ImageUrl, null, () => _b.PlaceModel(captured.Title, captured.PlayUrl));
+                found++;
+                AddCatalogCard(item.Title, item.ImageUrl, null, () =>
+                {
+                    if (DoorCatalog.IsDoor(captured.Title)) _b.UiPickDoor(DoorCatalog.StyleOf(captured));
+                    else _b.PlaceModel(captured.Title, captured.PlayUrl);
+                });
             }
+
+            if (_catalogStatus != null && _catalog.Count > 0 && !_catalogLoading && _catalogError == null && (search.Length > 0 || _catalogKind.Length > 0))
+                _catalogStatus.text = found == 0 ? "Нічого не знайдено. Спробуйте інше слово або вид «Усі»." : "Знайдено: " + found + " з " + _catalog.Count;
         }
 
         async void LoadThumb(RawImage image, string url)
@@ -1855,9 +2026,9 @@ namespace VRoom
         void RefreshBottom()
         {
             _bottomName.text = _b.Ready ? _b.ProjectName : "Немає проєкту";
-            _bottomSub.text = _b.Ready ? (_b.Closed ? "Контур замкнено" : "Контур ще не замкнено") : "Відкрийте або створіть проєкт";
+            _bottomSub.text = _b.Ready ? (_b.HasSecondFloor ? (_b.FloorIndex + 1) + " поверх із 2 · " : "") + (_b.Closed ? "Контур замкнено" : "Контур ще не замкнено") : "Відкрийте або створіть проєкт";
             _bottomArea.text = _b.Area > 0f ? _b.Area.ToString("0.0", CultureInfo.InvariantCulture) + " м²" : "— м²";
-            _bottomWalls.text = _b.WallCount + " стін · " + _b.InnerCount + " внутр.";
+            _bottomWalls.text = ApartmentWallBuilder.WallsText(_b.WallCount) + " · " + _b.InnerCount + " внутр.";
             _bottomUpdated.text = "Оновлено: " + _updated.ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture);
         }
 

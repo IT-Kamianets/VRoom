@@ -21,7 +21,9 @@ namespace VRoom
 
         [System.Serializable] struct Wall { public float width, height, angle; public Opening[] openings; }
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
-        [System.Serializable] class Project { public string name; public bool draft; public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public string infraSig = ""; public bool infraManual; public List<WallFinish> finWalls = new List<WallFinish>(); public int finTurn = 1; public string finFloor = "", finWall = "", finCeiling = ""; public List<RoomFinish> finRooms = new List<RoomFinish>(); public bool coachSeen; public string cloudStamp; public string id; public long revision, createdMs; }   // id, revision: the project in the account (vroom_projects/{id}) and the revision this computer last saw; cloudStamp: when it was last sent or taken (ApartmentWallBuilder.Cloud.cs)
+        // what one floor of the apartment is made of; the fields of the first floor lie in the project itself, as before there was a second one
+        [System.Serializable] class Level { public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public string infraSig = ""; public bool infraManual; public List<WallFinish> finWalls = new List<WallFinish>(); public int finTurn = 1; public string finFloor = "", finWall = "", finCeiling = ""; public List<RoomFinish> finRooms = new List<RoomFinish>(); }
+        [System.Serializable] class Project : Level { public string name; public bool draft; public bool coachSeen; public string cloudStamp; public string id; public long revision, createdMs; public int floors; public bool hasUpper; public Level upper = new Level(); public Stairs stairs = new Stairs(); }   // id, revision: the project in the account (vroom_projects/{id}) and the revision this computer last saw; cloudStamp: when it was last sent or taken (ApartmentWallBuilder.Cloud.cs); hasUpper, upper, stairs: the second floor and the way to it (ApartmentWallBuilder.Floors.cs)
         [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
@@ -56,6 +58,16 @@ namespace VRoom
         void StoreOpenProject()
         {
             var project = _projects[_cur];
+            StoreLevel(SavedLevel);
+            project.hasUpper = _hasUpper;
+            project.stairs = _hasUpper ? _stairs.Copy() : new Stairs();
+            if (_hasUpper) OnOtherFloor(() => StoreLevel(SavedLevel));
+            else project.upper = new Level();
+        }
+
+        // The working lists of the floor that is worked on go into its saved record.
+        void StoreLevel(Level project)
+        {
             project.walls = _walls;
             project.closed = _closed;
             project.ox = _origin.x;
@@ -72,6 +84,7 @@ namespace VRoom
 
         void Save()
         {
+            if (_quiet) return;   // the other floor is only being drawn again
             if (VrMode)
             {
                 // the VR version keeps no project files: a project from the account goes back to the account
@@ -81,6 +94,7 @@ namespace VRoom
                 return;
             }
 
+            if (!_projectsRead) return;   // the list was not read in this run (Unity reloaded the scripts while playing): an empty list must never replace the file
             try
             {
                 if (_cur >= 0 && _cur < _projects.Count) StoreOpenProject();
@@ -95,11 +109,17 @@ namespace VRoom
                     saved.Add(_projects[i]);
                 }
 
-                System.IO.File.WriteAllText(SavePath, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
+                // written next to the file first and swapped in, so a crash in the middle never leaves half of it; the one before stays as .bak
+                string fresh = SavePath + ".new";
+                System.IO.File.WriteAllText(fresh, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
+                if (System.IO.File.Exists(SavePath)) System.IO.File.Replace(fresh, SavePath, SavePath + ".bak");
+                else System.IO.File.Move(fresh, SavePath);
                 if (savedCur >= 0) CloudQueue(saved[savedCur]);   // a copy in the account, for the headset
             }
             catch (System.Exception e) { Debug.LogWarning("Не вдалося зберегти проєкти: " + e.Message); }
         }
+
+        [System.NonSerialized] bool _projectsRead;   // Save() writes only after Load() has read the file
 
         void Load()
         {
@@ -121,7 +141,14 @@ namespace VRoom
                     }
                 }
             }
-            catch (System.Exception e) { Debug.LogWarning("Не вдалося завантажити проєкти: " + e.Message); }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("Не вдалося завантажити проєкти: " + e.Message);
+                // a file that cannot be read is put aside, not overwritten
+                try { if (System.IO.File.Exists(SavePath)) System.IO.File.Copy(SavePath, SavePath + ".broken", true); } catch (System.Exception) { }
+            }
+
+            _projectsRead = true;
 
             if (_cur >= 0 && _cur < _projects.Count)
             {
@@ -140,18 +167,46 @@ namespace VRoom
         void OpenProject(int index, bool saveCurrent = true)
         {
             if (saveCurrent) Save();
+            StairsCancel();
+            int floorWas = _floorIndex;
+            if (_floorIndex != 0) Exchange();   // a project opens on its first floor
             _cur = index;
-            _walls = new List<Wall>(_projects[index].walls);
-            _closed = _projects[index].closed;
-            _origin = new Vector2(_projects[index].ox, _projects[index].oz);
-            _h0 = _projects[index].h0;
-            _inner = new List<Inner>(_projects[index].inner ?? new List<Inner>());
-            _roomLabels = new List<RoomLabel>(_projects[index].rooms ?? new List<RoomLabel>());
-            _infra = new List<InfraItem>(_projects[index].infra ?? new List<InfraItem>());
-            _infraMode = _projects[index].infraMode;
-            _infraSig = _projects[index].infraSig ?? ""; _infraManual = _projects[index].infraManual;
-            _finWalls = new List<WallFinish>(_projects[index].finWalls ?? new List<WallFinish>()); _finTurn = _projects[index].finTurn == 0 ? 1 : _projects[index].finTurn; _finFloor = _projects[index].finFloor ?? ""; _finWall = _projects[index].finWall ?? ""; _finCeiling = _projects[index].finCeiling ?? "";
-            _finRooms = new List<RoomFinish>(_projects[index].finRooms ?? new List<RoomFinish>());
+            var project = _projects[index];
+            _hasUpper = project.hasUpper && project.upper != null && project.stairs != null;
+            if (!_stayOnFloor) _wholeHouse = false;
+            _stairs = _hasUpper ? project.stairs.Copy() : null;
+            _stairPart = -1;
+            LoadLevel(project);
+            var upper = _hasUpper ? project.upper : new Level();
+            OnOtherFloor(() => LoadLevel(upper));
+            var savedFurniture = new List<Piece>(project.furniture ?? new List<Piece>());   // Rebuild() below saves the project: without the pieces on the scene it would wipe this list
+            var upperFurniture = new List<Piece>(upper.furniture ?? new List<Piece>());
+            _page = Page.Editor;
+            _confirmDelete = -1;
+            _error = false;
+            _message = _closed ? "Контур замкнено: " + WallsText(_walls.Count) + "." : (_walls.Count > 0 ? "Продовжуй зі стіни №" + (_walls.Count + 1) + "." : "");
+            RebuildOther();
+            Rebuild();
+            RestoreFurniture(savedFurniture);
+            if (_hasUpper) OnOtherFloor(() => RestoreFurniture(upperFurniture));
+            if (_stayOnFloor && floorWas == 1 && _hasUpper) SwitchFloor();
+            if (!VrMode) { CloudPull(index); LiveFollowOpen(index); }   // the headset may have changed it since; a watching headset shows it
+        }
+
+        // Puts a saved floor on the table: its walls, rooms, networks and coverings, and the list of its furniture (which is still to be downloaded).
+        void LoadLevel(Level level)
+        {
+            _walls = new List<Wall>(level.walls ?? new List<Wall>());
+            _closed = level.closed;
+            _origin = new Vector2(level.ox, level.oz);
+            _h0 = level.h0;
+            _inner = new List<Inner>(level.inner ?? new List<Inner>());
+            _roomLabels = new List<RoomLabel>(level.rooms ?? new List<RoomLabel>());
+            _infra = new List<InfraItem>(level.infra ?? new List<InfraItem>());
+            _infraMode = level.infraMode;
+            _infraSig = level.infraSig ?? ""; _infraManual = level.infraManual;
+            _finWalls = new List<WallFinish>(level.finWalls ?? new List<WallFinish>()); _finTurn = level.finTurn == 0 ? 1 : level.finTurn; _finFloor = level.finFloor ?? ""; _finWall = level.finWall ?? ""; _finCeiling = level.finCeiling ?? "";
+            _finRooms = new List<RoomFinish>(level.finRooms ?? new List<RoomFinish>());
             FinishSetRoomQuiet(-1);
             _repairInfra = true;
             _infraNextId = 1;
@@ -163,17 +218,9 @@ namespace VRoom
             _selInner = -1;
             _drawInner = false;
             ClearHistory();
-            var savedFurniture = new List<Piece>(_projects[index].furniture ?? new List<Piece>());   // Rebuild() below saves the project: without the pieces on the scene it would wipe this list
             ClearFurniture();
-            if (savedFurniture.Count > 0) _restoring = savedFurniture.Count;   // while pieces are being restored Save() keeps the saved list as it is
+            if (level.furniture != null && level.furniture.Count > 0) _restoring = new List<Piece>(level.furniture);   // while pieces are being restored Save() keeps the saved list as it is
             _selected = -1;
-            _page = Page.Editor;
-            _confirmDelete = -1;
-            _error = false;
-            _message = _closed ? "Контур замкнено: " + _walls.Count + " стін." : (_walls.Count > 0 ? "Продовжуй зі стіни №" + (_walls.Count + 1) + "." : "");
-            Rebuild();
-            RestoreFurniture(savedFurniture);
-            if (!VrMode) { CloudPull(index); LiveFollowOpen(index); }   // the headset may have changed it since; a watching headset shows it
         }
 
         void CreateProject()
@@ -242,6 +289,9 @@ namespace VRoom
             if (index == _cur)
             {
                 _cur = -1;
+                StairsCancel();
+                if (_floorIndex != 0) Exchange();
+                DropUpper();
                 _walls = new List<Wall>();
                 _inner = new List<Inner>();
                 _roomLabels = new List<RoomLabel>();
@@ -297,6 +347,7 @@ namespace VRoom
             InitStyles();
             if (HideGuiOverlay) return;   // a dialog of the editor screen is open: nothing may be drawn over it
             NoteWorkPoint();          // where the mouse worked last: the right button turns the 3D view around it
+            KeepToolEvents();         // what the stairs or the door on the cursor take does not reach the tools below
             PlacementGUI();           // a piece of furniture carried by the mouse
             if (Event.current.type != EventType.Repaint) InfraGUI();   // clicks and drags on the pieces of the networks
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels
@@ -329,7 +380,7 @@ namespace VRoom
                 var walls = i == _cur ? _walls : p.walls;
                 bool closed = i == _cur ? _closed : p.closed;
                 GUILayout.BeginHorizontal();
-                GUILayout.Label((i == _cur ? "▶ " : "") + p.name + "\n" + walls.Count + " стін" + (closed ? " · замкнено" : ""), _row, GUILayout.Width(200));
+                GUILayout.Label((i == _cur ? "▶ " : "") + p.name + "\n" + WallsText(walls.Count) + (closed ? " · замкнено" : ""), _row, GUILayout.Width(200));
                 if (GUILayout.Button("Відкрити", _button2, GUILayout.Height(44), GUILayout.Width(104))) { int idx = i; _pending = () => OpenProject(idx); }
                 bool sure = _confirmDelete == i;
                 if (GUILayout.Button(sure ? "Точно?" : "Видалити", _button2, GUILayout.Height(44), GUILayout.Width(104)))
@@ -403,7 +454,7 @@ namespace VRoom
             if (_walls.Count >= 3 && Vector2.Distance(pts[pts.Count - 1], pts[0]) < closeTolerance)
             {
                 _closed = true;
-                _message = "Контур замкнено: " + _walls.Count + " стін. Проєкт збережено.";
+                _message = "Контур замкнено: " + WallsText(_walls.Count) + ". Проєкт збережено.";
                 _visible = false;
             }
             else
@@ -444,9 +495,28 @@ namespace VRoom
             Rebuild();
         }
 
+        /// <summary>"1 стіна", "4 стіни", "5 стін".</summary>
+        public static string WallsText(int n) => n + " " + (n % 10 == 1 && n % 100 != 11 ? "стіна" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "стіни" : "стін");
+
         void Reset()
         {
             PushUndo();
+            if (_floorIndex == 0) DropUpper();   // nothing is left for the second floor to stand on
+            // the furniture, the networks and the coverings belong to the rooms: without walls they would hang in the air
+            ClearFurniture();
+            _infra.Clear();
+            _infraSig = "";
+            _infraManual = false;
+            _infraSel = -1;
+            _infraAdding = null;
+            _infraBackup = null;
+            _infraPending = null;
+            _pendingRevert = null;
+            _finFloor = _finWall = _finCeiling = "";
+            _finTurn = 1;
+            _finRooms.Clear();
+            _finWalls.Clear();
+            FinishSetRoomQuiet(-1);
             _walls.Clear();
             _inner.Clear();
             _roomLabels.Clear();
@@ -455,7 +525,7 @@ namespace VRoom
             _origin = Vector2.zero;
             _h0 = 0f;
             _selected = -1;
-            _message = "Стіни проєкту стерто. Можна вводити заново.";
+            _message = _floorIndex == 0 ? "Проєкт стерто: можна починати заново. Повернути — стрілкою «назад»." : "2 поверх стерто: можна починати заново. Повернути — стрілкою «назад».";
             _error = false;
             Rebuild();
         }
@@ -483,10 +553,21 @@ namespace VRoom
             BuildInner();
             ComputeRooms();
             if (_wall != null) Destroy(_wall);
-            if (_walls.Count == 0) { if (_floor != null) Destroy(_floor); BuildFittings(); return; }
+            if (_walls.Count == 0)
+            {
+                // an empty project: nothing of the one that was open before may stay on the scene
+                _wall = null;
+                UpdateFloorAndCollider(new List<Vector2>(), null);
+                BuildFittings();
+                DestroyNetworks();
+                DestroyFinishes();
+                ApplyLayerView();
+                FloorsRebuilt();
+                return;
+            }
 
             _wall = new GameObject("ExteriorWalls", typeof(MeshFilter), typeof(MeshRenderer));
-            _wall.transform.SetParent(transform, false);
+            _wall.transform.SetParent(FloorRoot, false);
             var pts = Points();
             var wallMesh = BuildMesh(pts, _walls, _closed, thickness);
             _wall.GetComponent<MeshFilter>().sharedMesh = wallMesh;
@@ -499,7 +580,8 @@ namespace VRoom
             DestroyNetworks();
             DestroyFinishes();
             ApplyLayerView();
-            if (Dragging || VrMode) return;   // the camera stays still while dragging (and in VR the headset owns it)
+            FloorsRebuilt();
+            if (_quiet || _keepView || Dragging || VrMode) return;   // the camera stays still while dragging (and in VR the headset owns it)
             if (_plan2D) FramePlan(pts);
             else if (_camMode == CamMode.Overview) FrameCamera(pts);
             else if (_camMode == CamMode.God) FitGod(pts);
@@ -509,6 +591,7 @@ namespace VRoom
         {
             CreateBackdrop();
             if (VrMode) return;   // VRViewer picks what to build: the demo apartment or a project from the cloud
+            BeginToolInput();
             Load();
         }
 
@@ -540,10 +623,13 @@ namespace VRoom
             mat.SetFloat("_Smoothness", 0.1f);
             ground.GetComponent<Renderer>().sharedMaterial = mat;
             _groundMat = mat;
+            _ground = ground.transform;
+            PlaceFloors();
             if (_lightBackdrop) ApplyBackdrop(true);
         }
 
         Material _groundMat;
+        Transform _ground;
         bool _lightBackdrop;
 
         /// <summary>Sky, haze and ground colours for the light or the dark theme of the editor screen.</summary>
@@ -563,13 +649,15 @@ namespace VRoom
         void Update()
         {
             UpdateModes();
+            UpdateUse();
             UpdateDoors();
             InfraSync();
+            if (_floorsStale && !Dragging) FloorsRebuilt();
             if (_page == Page.Editor && (_cur < 0 || _cur >= _projects.Count)) { _cur = -1; _page = Page.Projects; } // never stay on the editor without a project
-            if (_pending == null) return;
             var action = _pending;
             _pending = null;
-            action();
+            action?.Invoke();
+            UpdateTools();   // after the queued action: what a click queues now runs in the next frame
         }
 
         void ShowProjects() { Save(); _page = Page.Projects; _confirmDelete = -1; _message = ""; }

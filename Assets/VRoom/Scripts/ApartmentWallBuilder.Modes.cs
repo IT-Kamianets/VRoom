@@ -25,7 +25,10 @@ namespace VRoom
         CamMode _camMode = CamMode.Overview;
         float _godYaw = 25f, _godPitch = 50f, _godDistance = 20f;
         Vector3 _godTarget;
-        float _walkYaw, _walkPitch;
+        float _walkYaw, _walkPitch;                    // where the person wants to look
+        float _seenYaw, _seenPitch;                    // where the eyes look now: they follow softly
+        float _seenYawSpeed, _seenPitchSpeed;
+        Vector3 _walkSpeed, _walkGain;                 // the speed now and how it changes: a step gathers and fades, it does not jump
         GameObject _walker;
         CharacterController _controller;
         GameObject _floor, _ceiling;
@@ -61,7 +64,7 @@ namespace VRoom
             if (_ceiling != null) _ceiling.SetActive(mode == CamMode.Walk);
             if (_glass != null) _glass.SetActive(mode == CamMode.Walk);
             _looking = false;
-            _keyForward = _keyBack = _keyLeft = _keyRight = _keyRun = _keyTurnLeft = _keyTurnRight = false;
+            _keyForward = _keyBack = _keyLeft = _keyRight = _keyRun = _keyTurnLeft = _keyTurnRight = _keyUse = false;
             _topViewBackPitch = -1f;
             _error = false;
 
@@ -73,12 +76,14 @@ namespace VRoom
                     break;
                 case CamMode.God:
                     FitGod(Points());
-                    _message = "Огляд, як у The Sims: ліва кнопка — посунути вид, права — крутити (навколо місця, де працював), Q і E — повернути, W A S D або край екрана — пересунути, коліщатко — наближення, T — вид зверху.";
+                    _message = "Ліва кнопка миші або W A S D — посунути вид, права або Q і E — повернути.\nКоліщатко — ближче чи далі, T — вид зверху.";
                     break;
                 case CamMode.Walk:
                     if (!StartWalking()) _camMode = CamMode.Overview;
                     break;
             }
+
+            ShowOther();
         }
 
         // ---------------------------------------------------------------- god mode
@@ -111,7 +116,39 @@ namespace VRoom
 
         // ---------------------------------------------------------------- walking
 
-        // A point inside the contour to start from: the grid point nearest to the centre that is inside every wall.
+        // Room for a person at this point: not in an inner wall and not in a piece of furniture.
+        bool RoomToStand(Vector2 p)
+        {
+            if (OnStairs(p, 0.35f)) return false;
+            foreach (var w in _inner)
+            {
+                InnerEnds(w, out var a, out var b);
+                if (DistanceToSegment(p, a, b) < w.thickness * 0.5f + 0.35f) return false;
+            }
+
+            const float half = 0.3f;
+            var body = new[] { p + new Vector2(-half, -half), p + new Vector2(half, -half), p + new Vector2(half, half), p + new Vector2(-half, half) };
+            foreach (var piece in _furniture)
+                if (piece != null && Overlap(body, Footprint(piece))) return false;
+            return true;
+        }
+
+        // Which way to look at the start: where the view is the longest, not into a wall.
+        static float OpenYaw(Vector3 eye)
+        {
+            Physics.SyncTransforms();
+            float best = -1f, yaw = 0f;
+            for (int i = 0; i < 16; i++)
+            {
+                float angle = i * 22.5f;
+                float reach = Physics.Raycast(eye, Quaternion.Euler(0f, angle, 0f) * Vector3.forward, out var hit, 12f) ? hit.distance : 12f;
+                if (reach > best + 0.05f) { best = reach; yaw = angle; }
+            }
+
+            return yaw;
+        }
+
+        // A point inside the contour to start from: the free grid point nearest to the centre that is inside every wall.
         bool StartWalking()
         {
             if (!_closed || _walls.Count < 3)
@@ -131,8 +168,8 @@ namespace VRoom
             }
 
             var centre = (min + max) * 0.5f;
-            Vector2? best = null;
-            float bestDistance = float.MaxValue;
+            Vector2? best = null, crowded = null;   // crowded: inside, but furniture or an inner wall is close; only when nothing better is left
+            float bestDistance = float.MaxValue, crowdedDistance = float.MaxValue;
             for (float x = min.x; x <= max.x; x += 0.25f)
             {
                 for (float z = min.y; z <= max.y; z += 0.25f)
@@ -140,16 +177,19 @@ namespace VRoom
                     var q = new Vector2(x, z);
                     if (!Inside(q, pts) || DistanceToContour(q, pts) < 0.6f) continue;
                     float d = (q - centre).sqrMagnitude;
-                    if (d < bestDistance) { bestDistance = d; best = q; }
+                    if (d < crowdedDistance) { crowdedDistance = d; crowded = q; }
+                    if (d < bestDistance && RoomToStand(q)) { bestDistance = d; best = q; }
                 }
             }
 
+            best = best ?? crowded;
             if (best == null)
             {
                 Fail("Не знайшов місця всередині квартири.");
                 return false;
             }
 
+            _walkYaw = OpenYaw(new Vector3(best.Value.x, 1.2f, best.Value.y));
             _walker = new GameObject("Walker", typeof(CharacterController));
             _walker.transform.SetParent(transform, false);
             _walker.transform.position = new Vector3(best.Value.x, 0f, best.Value.y);
@@ -158,23 +198,43 @@ namespace VRoom
             _controller.radius = 0.2f;
             _controller.center = new Vector3(0f, PersonHeightCm * 0.005f, 0f);
 
-            _walkYaw = 0f;
             _walkPitch = 0f;
+            _stairPart = -1;
             var cam = Camera.main;
             cam.orthographic = false;
             cam.fieldOfView = 70f;
             cam.nearClipPlane = 0.05f;
             ApplyWalk();
-            _message = "Ходьба: W A S D, Shift — біг. Затисни ліву кнопку миші й рухай, щоб дивитися навколо.";
+            _message = "Ходьба: W A S D, Shift — біг. Затисни ліву кнопку миші й рухай, щоб дивитися навколо. Кнопка над меблями або F — скористатися ними.";
             return true;
         }
 
+        // Stands and looks there at once.
         void ApplyWalk()
+        {
+            _seenYaw = _walkYaw;
+            _seenPitch = _walkPitch;
+            _seenYawSpeed = _seenPitchSpeed = 0f;
+            _walkSpeed = _walkGain = Vector3.zero;
+            LeaveSeatNow();
+            PlaceEyes();
+        }
+
+        // The mouse comes in uneven steps; the view glides over them.
+        void FollowLook()
+        {
+            const float Soft = 0.045f;
+            _seenYaw = Mathf.SmoothDamp(_seenYaw, _walkYaw, ref _seenYawSpeed, Soft);
+            _seenPitch = Mathf.SmoothDamp(_seenPitch, _walkPitch, ref _seenPitchSpeed, Soft);
+            PlaceEyes();
+        }
+
+        void PlaceEyes()
         {
             var cam = Camera.main;
             if (cam == null || _walker == null) return;
-            cam.transform.position = _walker.transform.position + Vector3.up * EyeHeight;
-            cam.transform.rotation = Quaternion.Euler(_walkPitch, _walkYaw, 0f);
+            cam.transform.position = SeatedEyes(_walker.transform.position + Vector3.up * EyeHeight);
+            cam.transform.rotation = Quaternion.Euler(_seenPitch, _seenYaw, 0f);
         }
 
         static bool Inside(Vector2 p, List<Vector2> poly)
@@ -228,6 +288,10 @@ namespace VRoom
                         _keyTurnRight = down;
                         if (down && _camMode == CamMode.Walk) ToggleNearestDoor();   // in the walk E opens and closes the door nearby
                         break;
+                    case KeyCode.F:
+                        if (down && !_keyUse) DoAct(ActMain);   // the violet button of the furniture
+                        _keyUse = down;
+                        break;
                     case KeyCode.T:
                         if (down && _camMode == CamMode.God) ToggleTopView();
                         break;
@@ -271,8 +335,7 @@ namespace VRoom
                 else
                 {
                     _walkYaw += e.delta.x * k;
-                    _walkPitch = Mathf.Clamp(_walkPitch + e.delta.y * k, -80f, 80f);
-                    ApplyWalk();
+                    _walkPitch = Mathf.Clamp(_walkPitch + e.delta.y * k, -80f, 80f);   // FollowLook turns the view there
                 }
 
                 e.Use();
@@ -280,6 +343,7 @@ namespace VRoom
             else if (e.type == EventType.ScrollWheel && _camMode == CamMode.God && !OverUi(e.mousePosition, s))
             {
                 _godDistance = Mathf.Clamp(_godDistance * (1f + e.delta.y * 0.06f), 2f, 200f);
+                KeepGod();
                 ApplyGod();
                 e.Use();
             }
@@ -305,7 +369,19 @@ namespace VRoom
             float s = Screen.height / 900f;
             if (OverUi(e.mousePosition, s)) return;
             var p = FloorPoint(e.mousePosition);
-            if (p.HasValue) { _godPivot = p.Value; _godPivotSet = true; }
+            if (!p.HasValue || _walls.Count == 0) { _godPivotSet = false; return; }
+
+            // a press on the empty ground: the view turns around the nearest place of the apartment, not around nothing
+            PlanBox(out var lo, out var hi);
+            _godPivot = new Vector3(Mathf.Clamp(p.Value.x, lo.x, hi.x), 0f, Mathf.Clamp(p.Value.z, lo.y, hi.y));
+            _godPivotSet = true;
+        }
+
+        void PlanBox(out Vector2 lo, out Vector2 hi)
+        {
+            var pts = Points();
+            lo = hi = pts[0];
+            foreach (var p in pts) { lo = Vector2.Min(lo, p); hi = Vector2.Max(hi, p); }
         }
 
         // The point of the floor under the mouse follows the mouse, so the apartment is moved by hand.
@@ -313,23 +389,55 @@ namespace VRoom
         {
             var before = FloorPoint(mouse - delta);
             var now = FloorPoint(mouse);
-            if (!before.HasValue || !now.HasValue) return;
-            var move = before.Value - now.Value;
+            Vector3 move;
+            if (before.HasValue && now.HasValue) move = before.Value - now.Value;
+            else
+            {
+                // the mouse is over the sky or far beyond the floor: the view goes as far as it would in the middle of the screen
+                var cam = Camera.main;
+                if (cam == null) return;
+                float metre = 2f * _godDistance * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
+                move = Quaternion.Euler(0f, _godYaw, 0f) * new Vector3(-delta.x * metre, 0f, delta.y * metre / Mathf.Max(Mathf.Sin(_godPitch * Mathf.Deg2Rad), 0.25f));
+            }
+
             move.y = 0f;
             _godTarget += move;
+            KeepGod();
             ApplyGod();
         }
 
         // Turns the whole view as one piece around the place where the mouse worked last (or around the view centre).
         void OrbitGod(float dYaw, float dPitch)
         {
-            var oldRot = Quaternion.Euler(_godPitch, _godYaw, 0f);
             _godYaw += dYaw;
             _godPitch = Mathf.Clamp(_godPitch + dPitch, 5f, 89f);
-            var newRot = Quaternion.Euler(_godPitch, _godYaw, 0f);
-            var pivot = _godPivotSet ? _godPivot : _godTarget;
-            _godTarget = pivot + newRot * Quaternion.Inverse(oldRot) * (_godTarget - pivot);
+            var pivot = _godPivot;
+            if (!_godPivotSet)
+            {
+                pivot = _godTarget;
+                if (_walls.Count > 0)
+                {
+                    PlanBox(out var lo, out var hi);
+                    pivot = new Vector3(Mathf.Clamp(pivot.x, lo.x, hi.x), pivot.y, Mathf.Clamp(pivot.z, lo.y, hi.y));
+                }
+            }
+
+            // round the pivot only sideways: tilting round it would lift the point the camera looks at off the floor, and then the zoom would
+            // go to an empty place in the air and the mouse would find no floor to drag
+            _godTarget = pivot + Quaternion.Euler(0f, dYaw, 0f) * (_godTarget - pivot);
+            KeepGod();
             ApplyGod();
+        }
+
+        // The camera looks at a place on the floor by the apartment, the nearer the closer it is: the apartment cannot be lost out of sight.
+        void KeepGod()
+        {
+            _godTarget.y = 0.5f;
+            if (_walls.Count == 0) return;
+            PlanBox(out var lo, out var hi);
+            float around = 1f + _godDistance * 0.5f;
+            _godTarget.x = Mathf.Clamp(_godTarget.x, lo.x - around, hi.x + around);
+            _godTarget.z = Mathf.Clamp(_godTarget.z, lo.y - around, hi.y + around);
         }
 
         // T like in The Sims 4 build mode: straight down on the plan, once more: back to the angle it was.
@@ -361,6 +469,7 @@ namespace VRoom
                 if (step.sqrMagnitude > 0f)
                 {
                     _godTarget += step.normalized * (_godDistance * 0.6f * (_keyRun ? 2.5f : 1f)) * Time.deltaTime;
+                    KeepGod();
                     ApplyGod();
                 }
 
@@ -368,6 +477,7 @@ namespace VRoom
             }
 
             if (_camMode != CamMode.Walk || _walker == null || _controller == null) return;
+            if (SeatWalk()) { FollowLook(); return; }
             var forward = Quaternion.Euler(0f, _walkYaw, 0f) * Vector3.forward;
             var right = Quaternion.Euler(0f, _walkYaw, 0f) * Vector3.right;
             var move = Vector3.zero;
@@ -375,16 +485,25 @@ namespace VRoom
             if (_keyBack) move -= forward;
             if (_keyRight) move += right;
             if (_keyLeft) move -= right;
+            var wantedSpeed = move.sqrMagnitude > 0.01f ? move.normalized * (_keyRun ? RunSpeed : WalkSpeed) : Vector3.zero;
+            _walkSpeed = Vector3.SmoothDamp(_walkSpeed, wantedSpeed, ref _walkGain, wantedSpeed == Vector3.zero ? 0.07f : 0.1f);
+            if (wantedSpeed == Vector3.zero && _walkSpeed.sqrMagnitude < 0.0004f) _walkSpeed = _walkGain = Vector3.zero;
+            move = _walkSpeed;
             if (move.sqrMagnitude > 0f)
             {
-                move = move.normalized * (_keyRun ? RunSpeed : WalkSpeed);
-                _controller.Move(move * Time.deltaTime);
-                var p = _walker.transform.position;
-                var flat = ResolveWalls(new Vector2(p.x, p.z));
-                _walker.transform.position = new Vector3(flat.x, 0f, flat.y);   // the floor is flat
+                var from = new Vector2(_walker.transform.position.x, _walker.transform.position.z);
+                var to = from + new Vector2(move.x, move.z) * Time.deltaTime;
+                if (_stairPart < 0)
+                {
+                    _controller.Move(move * Time.deltaTime);
+                    to = new Vector2(_walker.transform.position.x, _walker.transform.position.z);
+                }
+
+                var flat = WalkTo(from, to, out float y);   // the floor is flat, the stairs lead up and down (and to the other floor)
+                _walker.transform.position = new Vector3(flat.x, y, flat.y);
             }
 
-            ApplyWalk();
+            FollowLook();
         }
 
         // Walls and floors are drawn from both sides, so no face is ever missing whichever way a corner or a wall end happens to be wound.
@@ -423,7 +542,7 @@ namespace VRoom
             mesh.RecalculateBounds();
 
             _glass = new GameObject("Glass", typeof(MeshFilter), typeof(MeshRenderer));
-            _glass.transform.SetParent(transform, false);
+            _glass.transform.SetParent(FloorRoot, false);
             _glass.GetComponent<MeshFilter>().sharedMesh = mesh;
             var m = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
             m.color = new Color(0.65f, 0.80f, 0.95f, 0.22f);
@@ -522,6 +641,7 @@ namespace VRoom
                 order.Add(triangles[i + 1]);
             }
 
+            if (_hasUpper && _floorIndex == 1) CutFlat(vertices, order);   // the stairwell
             var mesh = new Mesh { name = "Floor" };
             mesh.SetVertices(vertices);
             mesh.SetTriangles(order, 0);
@@ -529,7 +649,7 @@ namespace VRoom
             mesh.RecalculateBounds();
 
             _floor = new GameObject("Floor", typeof(MeshFilter), typeof(MeshRenderer));
-            _floor.transform.SetParent(transform, false);
+            _floor.transform.SetParent(FloorRoot, false);
             _floor.GetComponent<MeshFilter>().sharedMesh = mesh;
             var material = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
             material.color = new Color(0.90f, 0.76f, 0.57f);
@@ -542,18 +662,19 @@ namespace VRoom
             foreach (var w in _walls) top = Mathf.Max(top, w.height);
             var ceilingVertices = new List<Vector3>();
             foreach (var p in poly) ceilingVertices.Add(new Vector3(p.x, top, p.y));
+            if (_hasUpper && _floorIndex == 0) CutFlat(ceilingVertices, triangles);
             var ceilingMesh = new Mesh { name = "Ceiling" };
             ceilingMesh.SetVertices(ceilingVertices);
             ceilingMesh.SetTriangles(triangles, 0);   // the floor order reversed: faces down
             ceilingMesh.RecalculateNormals();
             ceilingMesh.RecalculateBounds();
             _ceiling = new GameObject("Ceiling", typeof(MeshFilter), typeof(MeshRenderer));
-            _ceiling.transform.SetParent(transform, false);
+            _ceiling.transform.SetParent(FloorRoot, false);
             _ceiling.GetComponent<MeshFilter>().sharedMesh = ceilingMesh;
             var ceilingMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
             ceilingMaterial.color = new Color(0.97f, 0.96f, 0.93f);
             ceilingMaterial.SetFloat("_Smoothness", 0.1f);
-            _ceiling.GetComponent<MeshRenderer>().sharedMaterial = ceilingMaterial;
+            _ceiling.GetComponent<MeshRenderer>().sharedMaterial = LitFromBelow(ceilingMaterial);
             TwoSided(ceilingMaterial);
             _ceiling.SetActive(_camMode == CamMode.Walk);
             BuildGlass(pts, top);

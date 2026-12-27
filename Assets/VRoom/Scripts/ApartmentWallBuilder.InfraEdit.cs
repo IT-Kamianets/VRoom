@@ -27,7 +27,7 @@ namespace VRoom
         string _infraAdding;         // the kind of a piece that the next click puts on the plan
         bool _infraDrag;
         float _infraRebuildAt;
-        readonly List<(int item, int net, string text)> _infraWarn = new List<(int item, int net, string text)>();
+        List<(int item, int net, string text)> _infraWarn = new List<(int item, int net, string text)>();
         GUIStyle _infraLabel;
         Snapshot _infraSnap;
         InfraItem _infraBackup;     // the piece as it was before the last change, to go back to
@@ -62,8 +62,22 @@ namespace VRoom
 
         System.Action _pendingRevert;   // what "Повернути як було" does when the notice is about furniture, not about a piece of the networks
 
+        System.Action _pendingFix;      // moves what the piece covers to a free place of the wall; null when that is not possible
+
+        /// <summary>What the program offers to do itself about the notice ("Пересунути розетку"), or an empty text.</summary>
+        public string InfraPendingFix { get; private set; } = "";
+
+        public void InfraFix()
+        {
+            var fix = _pendingFix;
+            InfKeep();
+            fix?.Invoke();
+        }
+
         void InfRevert()
         {
+            _pendingFix = null;
+            InfraPendingFix = "";
             if (_pendingRevert != null)
             {
                 var action = _pendingRevert;
@@ -82,7 +96,7 @@ namespace VRoom
 
             if (_infraBackupNew) _infraSel = -1;
             _infraBackup = null;
-            if (_undo.Count > 0) _undo.RemoveAt(_undo.Count - 1);   // the change is taken back, so it is not a step of the history either
+            if (_undo.Count > 0) { _infraManual = _undo[_undo.Count - 1].infraManual; _undo.RemoveAt(_undo.Count - 1); }   // the change is taken back, so it is not a step of the history either
             _infraPending = null;
             RefreshInfra(false);
         }
@@ -91,6 +105,8 @@ namespace VRoom
         {
             _infraBackup = null;
             _pendingRevert = null;
+            _pendingFix = null;
+            InfraPendingFix = "";
             _infraPending = null;
             Version++;
         }
@@ -135,7 +151,7 @@ namespace VRoom
 
         public bool InfraHasSelection => InfSelected() != null;
         public string InfraSelLabel { get { var it = InfSelected(); return it == null ? "" : InfDef(it.kind).label; } }
-        public float InfraSelHeight { get { var it = InfSelected(); return it == null ? 0f : it.h; } }
+        public float InfraSelHeight { get { var it = InfSelected(); return it == null ? 0f : it.kind == "lamp" ? InfLampH(it) : it.h; } }
 
         /// <summary>Where the selected piece stands: the room it is in.</summary>
         public string InfraSelRoom { get { var it = InfSelected(); return it == null ? "" : InfName(InfRoomOf(it)); } }
@@ -148,7 +164,9 @@ namespace VRoom
             PushUndo();
             _infraBackup = InfClone(it);
             _infraBackupNew = false;
-            it.h = Mathf.Clamp(Mathf.Round((it.h + delta) * 100f) / 100f, 0f, 3f);
+            float from = it.kind == "lamp" ? InfLampH(it) : it.h;   // a lamp of an old project hangs at the ceiling, whatever is written
+            it.h = Mathf.Clamp(Mathf.Round((from + delta) * 100f) / 100f, 0f, InfTop());
+            if (it.kind == "lamp" && InfOldLamp(it)) it.h += delta < 0f ? -0.01f : 0.01f;   // this very height means "at the ceiling"
             RefreshInfra(false);
             InfAfterChange();
         }
@@ -227,20 +245,28 @@ namespace VRoom
                         socketsOf[r] = socketsOf.TryGetValue(r, out var cnt) ? cnt + 1 : 1;
                         if (it.h < 0.3f - 1e-3f) Warn(it, "Розетку в приміщенні " + room + " встановлено надто низько: " + InfMetres(it.h) + " від підлоги. Згідно з ПУЕ розетки розміщують на висоті не менше ніж 0,3 м.");
                         if (it.h > 1.6f) Warn(it, "Розетку в приміщенні " + room + " встановлено надто високо: " + InfMetres(it.h) + ". Звичайна висота розеток — до 1,6 м від підлоги.");
-                        if (rk == RoomKind.Kitchen && (it.h < 0.9f || it.h > 1.3f) && it.h >= 0.3f) Warn(it, "Розетку на кухні (" + InfMetres(it.h) + ") рекомендовано встановлювати над стільницею, на висоті 1,0–1,2 м.");
+                        bool lowInLiving = it.h < 0.5f && r >= 0 && r < _rooms.Count && KitchenLiving(_rooms[r].name);   // by the sofa, not over the worktop
+                        if (rk == RoomKind.Kitchen && !lowInLiving && (it.h < 0.9f || it.h > 1.3f) && it.h >= 0.3f) Warn(it, "Розетку на кухні (" + InfMetres(it.h) + ") рекомендовано встановлювати над стільницею, на висоті 1,0–1,2 м.");
                         if (rk == RoomKind.Bath)
                         {
                             if (it.h < 1.0f) Warn(it, "У санвузлі розетку (" + InfMetres(it.h) + ") слід встановлювати не нижче ніж 1,0 м від підлоги, у вологозахищеному виконанні (IP44) та через пристрій захисного відключення.");
                             foreach (var w in water) if (Vector2.Distance(p, InfP(w)) < 0.6f) { Warn(it, "Розетку в санвузлі розташовано ближче ніж 0,6 м до водопровідної точки («" + InfDef(w.kind).label + "»)."); break; }
+                            // the bath stands along the wall with its tap: the socket must not hang over it
+                            foreach (var w in water)
+                                if (w.kind == "bath" && Vector2.Distance(p, InfP(w)) >= 0.6f && Vector2.Distance(p, InfP(w)) < 1.6f && Mathf.Abs(Vector2.Dot(p - InfP(w), InfN(w))) < 0.2f)
+                                { Warn(it, "Розетка в санвузлі висить над ванною. Перенесіть її на іншу стіну: до краю ванни має бути не менше ніж 0,6 м."); break; }
                         }
 
-                        if (InfDDoor(p) < 0.3f || InfLeafZone(p)) Warn(it, "Розетку в приміщенні " + room + " розташовано в дверному отворі, ближче ніж 0,3 м до нього або там, де відкривається полотно дверей.");
+                        if (rk == RoomKind.Kitchen) foreach (var w in water) if (Vector2.Distance(p, InfP(w)) < 0.5f) { Warn(it, "Розетку на кухні розташовано ближче ніж 0,5 м до точки «" + InfDef(w.kind).label + "». Вода не повинна потрапляти на розетку."); break; }
+                        if (OnStairs(p, 0.05f)) Warn(it, "Розетку в приміщенні " + room + " розташовано за сходами: до неї не дістатися.");
+                        else if (InfDDoor(p) < 0.3f || InfLeafZone(p)) Warn(it, "Розетку в приміщенні " + room + " розташовано в дверному отворі, ближче ніж 0,3 м до нього або там, де відкривається полотно дверей.");
                         foreach (var g in gas) if (Vector2.Distance(p, InfP(g)) < 0.5f) { Warn(it, "Розетку в приміщенні " + room + " розташовано ближче ніж 0,5 м до газового обладнання. Мінімальна відстань за ДБН — 0,5 м."); break; }
                         break;
                     case "switch":
                         if (it.h < 0.8f || it.h > 1.1f) Warn(it, "Вимикач у приміщенні " + room + " встановлено на висоті " + InfMetres(it.h) + ". Звичайна висота вимикачів — 0,8–1,1 м від підлоги.");
                         if (rk == RoomKind.Bath) Warn(it, "Вимикач розміщено всередині санвузла. Вимикачі для вологих приміщень слід виносити за його межі.");
-                        if (InfDDoor(p) > 1.2f) Warn(it, "Вимикач у приміщенні " + room + " розташовано далеко від дверей (" + InfMetres(InfDDoor(p)) + "). Його слід встановлювати біля дверного отвору.");
+                        if (OnStairs(p, 0.05f)) Warn(it, "Вимикач у приміщенні " + room + " розташовано за сходами: до нього не дістатися.");
+                        else if (InfDDoor(p) > 1.2f && InfDStairs(p) > 1.2f) Warn(it, "Вимикач у приміщенні " + room + " розташовано далеко від дверей (" + InfMetres(InfDDoor(p)) + "). Його слід встановлювати біля дверного отвору.");
                         break;
                     case "lamp":
                         if (InfDDoor(p) < 0.4f) Warn(it, "Світильник у приміщенні " + room + " розташовано ближче ніж 0,4 м до дверного отвору. Світильники слід розміщувати в межах приміщення, не над дверима.");
@@ -249,7 +275,11 @@ namespace VRoom
                         if (it.h < 1.4f || it.h > 1.8f) Warn(it, "Електрощит встановлено на висоті " + InfMetres(it.h) + ". Рекомендована висота — 1,4–1,8 м від підлоги.");
                         if (rk == RoomKind.Bath || rk == RoomKind.Kitchen) Warn(it, "Електрощит розміщено в приміщенні " + room + ". Щит не слід встановлювати у санвузлі або на кухні.");
                         break;
-                    case "wriser": case "toilet": case "basin": case "bath": case "washer": case "sink": case "dishwasher":
+                    case "wriser":
+                        if (_floorIndex == 1 && _other.infra.Exists(i => i.kind == "wriser") && !OverRiser("wriser", p))
+                            Warn(it, "Стояк води в приміщенні " + room + " стоїть не над стояком 1 поверху: труби доведеться вести вбік. Мокрі приміщення краще робити одне над одним.");
+                        goto case "toilet";
+                    case "toilet": case "basin": case "bath": case "washer": case "sink": case "dishwasher":
                         if (rk != RoomKind.Bath && rk != RoomKind.Kitchen && !(it.kind == "washer" && rk == RoomKind.Hall))
                             Warn(it, label + " розташовано в приміщенні " + room + ". Водопровідні точки слід розміщувати в санвузлі або на кухні.");
                         break;
@@ -279,13 +309,33 @@ namespace VRoom
                 }
             }
 
+            // two pieces on the same place of a wall, and gas next to water
+            for (int i = 0; i < _infra.Count; i++)
+            {
+                var a = _infra[i];
+                if (a.kind == "lamp") continue;
+                bool aGas = a.kind == "cooker" || a.kind == "gasriser", aWater = a.net == 1;
+                for (int j = i + 1; j < _infra.Count; j++)
+                {
+                    var b = _infra[j];
+                    if (b.kind == "lamp" || InfRoomOf(a) != InfRoomOf(b)) continue;
+                    float d = Vector2.Distance(InfP(a), InfP(b));
+                    bool bGas = b.kind == "cooker" || b.kind == "gasriser", bWater = b.net == 1;
+                    if ((aGas && bWater) || (bGas && aWater))
+                    {
+                        if (d < 0.5f) Warn(aGas ? a : b, "«" + InfDef(a.kind).label + "» і «" + InfDef(b.kind).label + "» розташовано на відстані " + InfMetres(d) + ". Між газовим обладнанням і водопровідною точкою має бути не менше ніж 0,5 м.");
+                    }
+                    else if (d < 0.1f && Mathf.Abs(a.h - b.h) < 0.12f) Warn(b, "«" + InfDef(a.kind).label + "» і «" + InfDef(b.kind).label + "» займають одне місце на стіні.");
+                }
+            }
+
             // per room: enough sockets
             for (int r = 0; r < _iKind.Length; r++)
             {
                 if (_iKind[r] == RoomKind.Bath || _iKind[r] == RoomKind.Balcony) continue;
                 int have = socketsOf.TryGetValue(r, out var c) ? c : 0;
-                int need = _iKind[r] == RoomKind.Kitchen ? 4 : _iKind[r] == RoomKind.Hall ? 1 : Mathf.Max(2, Mathf.CeilToInt(_rooms[r].area / 6f));
-                if (have < need) Warn(null, "У приміщенні «" + NameOf(r) + "» " + have + " розеток із " + need + " рекомендованих (орієнтовно одна на 6 м², на кухні не менше 4).");
+                int need = _iKind[r] == RoomKind.Kitchen ? 4 : _iKind[r] == RoomKind.Hall || IsStore(NameOf(r)) ? 1 : Mathf.Max(2, Mathf.CeilToInt(_rooms[r].area / 6f));
+                if (have < need) Warn(null, "У приміщенні «" + NameOf(r) + "» розеток: " + have + ", а рекомендовано " + need + " (орієнтовно одна на 6 м², на кухні не менше 4).");
             }
 
             if (!_infra.Exists(i => i.kind == "panel")) Warn(null, "Електрощит відсутній: електромережа не має джерела живлення.");
@@ -302,39 +352,142 @@ namespace VRoom
         static bool InfCoverable(InfraItem it) =>
             it.kind == "socket" || it.kind == "switch" || it.kind == "lvpoint" || it.kind == "panel" || it.kind == "board" || it.kind == "radiator";
 
+        // the floor a door needs: the width of the way on both sides of it, and the whole swing of the leaf on the side it opens to
+        static Vector2[] DoorwayZone(InfraDoor d)
+        {
+            var side = d.swingBack ? -d.n : d.n;
+            var along = d.dir * (d.width * 0.5f);
+            var front = d.mid + side * (d.width + 0.05f);
+            var back = d.mid - side * 0.55f;
+            return new[] { back - along, back + along, front + along, front - along };
+        }
+
+        // Does this piece stand in front of that place of a wall?
+        bool InfCovers(GameObject piece, Vector2 spot, float h)
+        {
+            if (piece == null || !_info.TryGetValue(piece, out var info)) return false;
+            if (InfWallFace(spot, out var onWall, out _)) spot = onWall;
+            // in the piece's own axes, so a piece turned at an angle covers only what is really behind it
+            var own = piece.transform.InverseTransformPoint(new Vector3(spot.x, h, spot.y));
+            var lo = info.Local.min;
+            var hi = info.Local.max;
+            return own.x >= lo.x - 0.05f && own.x <= hi.x + 0.05f && own.z >= lo.z - 0.05f && own.z <= hi.z + 0.05f && own.y >= lo.y - 0.05f && own.y <= hi.y + 0.05f;
+        }
+
+        // The nearest place on the walls of the same room that no furniture covers.
+        bool InfOpenPlace(InfraItem it, out InfraSpot place)
+        {
+            place = default;
+            int room = InfRoomOf(it);
+            if (room < 0 || room >= _iSpots.Length) return false;
+            float best = float.MaxValue;
+            foreach (var s in _iSpots[room])
+            {
+                float d = (s.p - InfP(it)).sqrMagnitude;
+                if (d >= best || s.corner || !InfFree(s.p, it.kind == "switch" ? 0.25f : 0.4f, it.h < 0.7f ? 0f : 0.3f)) continue;
+                bool taken = false;
+                foreach (var o in _infra)
+                {
+                    if (o == it || o.kind == "lamp") continue;
+                    float near = Vector2.Distance(InfP(o), s.p);
+                    if (near < (it.kind == "socket" && (o.kind == "cooker" || o.kind == "gasriser") ? 0.55f : o.net == 1 && it.kind == "socket" ? 0.6f : o.kind == "radiator" ? Mathf.Max(0.3f, o.w * 0.5f + 0.1f) : 0.25f)) { taken = true; break; }
+                }
+
+                if (taken) continue;
+                foreach (var piece in _furniture) if (InfCovers(piece, s.p, it.h)) { taken = true; break; }
+                if (taken) continue;
+                best = d;
+                place = s;
+            }
+
+            return best < float.MaxValue;
+        }
+
+        // The networks were just laid: the furniture that already stands must not cover what they need to reach.
+        void InfUncoverAll()
+        {
+            if (_furniture.Count == 0) return;
+            PrepareInfra();
+            InfUncover(it => _furniture.Exists(p => InfHides(p, it)));
+        }
+
+        // A fridge, a cooker or a TV stand has its own plug behind it, so a socket there is where it should be.
+        bool InfHides(GameObject piece, InfraItem it)
+        {
+            if (!InfCovers(piece, InfP(it), it.h)) return false;
+            if (it.kind != "socket" && it.kind != "lvpoint") return true;
+            string title = _info[piece].Title.ToLowerInvariant();
+            foreach (var word in new[] { "холодильник", "плита", "тв-", "телевіз", "пральн", "посудомий", "духов" }) if (title.Contains(word)) return false;
+            return true;
+        }
+
+        static bool InfMovable(InfraItem it) => it.kind == "socket" || it.kind == "switch" || it.kind == "lvpoint";
+
+        // Moves the sockets, switches and internet points that this furniture covers to where one can reach them.
+        bool InfUncover(System.Predicate<InfraItem> covered)
+        {
+            bool moved = false;
+            foreach (var it in _infra)
+            {
+                if (!InfMovable(it) || !covered(it) || !InfOpenPlace(it, out var place)) continue;
+                it.x = place.p.x; it.z = place.p.y; it.nx = place.n.x; it.nz = place.n.y;
+                moved = true;
+            }
+
+            return moved;
+        }
+
         /// <summary>After a piece of furniture is put down: if it stands in front of a socket, a switch or another point of the wall, a notice
         /// appears and the person decides: keep it so, or take the move back.</summary>
         void FurnitureObstruction(GameObject piece)
         {
-            if (_infraMode != 1 || piece == null || !_info.ContainsKey(piece) || _infraPending != null) return;
+            if (piece == null || !_info.TryGetValue(piece, out var info) || _infraPending != null || _gState == null) return;
             PrepareInfra();
-            bool any = false;
-            var bounds = new Bounds();
-            foreach (var r in piece.GetComponentsInChildren<Renderer>())
+
+            // a door has to open and let a person through
+            var area = Footprint(piece);
+            foreach (var d in _iDoors)
             {
-                if (!any) { bounds = r.bounds; any = true; }
-                else bounds.Encapsulate(r.bounds);
+                if (d.window || piece.transform.position.y >= d.height || !Overlap(area, DoorwayZone(d))) continue;
+                _infraPending = "Перешкода. «" + info.Title + "» заважає дверям" + (d.exterior ? " на вході" : "") + ": двері не відчиняться або крізь них не пройти.";
+                _infraPendingHint = "Залиште місце перед дверима вільним. Можна залишити як є або повернути меблі як було й поставити їх убік.";
+                _infraPendingNet = 5;   // the card about furniture and doors
+                _pendingRevert = UndoAction;
+                Version++;
+                return;
             }
 
-            if (!any) return;
+            if (_infraMode != 1) return;
             InfraItem found = null;
             foreach (var it in _infra)
             {
                 if (!InfCoverable(it)) continue;
-                var spot = InfP(it);
-                if (InfWallFace(spot, out var onWall, out _)) spot = onWall;
-                bool covered = spot.x >= bounds.min.x - 0.05f && spot.x <= bounds.max.x + 0.05f && spot.y >= bounds.min.z - 0.05f && spot.y <= bounds.max.z + 0.05f
-                               && it.h >= bounds.min.y - 0.05f && it.h <= bounds.max.y + 0.05f;
-                if (covered) { found = it; break; }
+                if (!InfHides(piece, it)) continue;
+                if (found == null || !InfMovable(it)) found = it;   // what cannot be moved by itself is told about first
             }
 
             if (found == null) return;
-            string title = _info[piece].Title;
+            string title = info.Title;
             string what = found.kind == "socket" ? "розетку" : found.kind == "switch" ? "вимикач" : found.kind == "radiator" ? "радіатор" : found.kind == "lvpoint" ? "точку інтернету чи ТБ" : "щиток";
             _infraPending = "Перешкода. «" + title + "» закриває " + what + " в приміщенні «" + InfName(InfRoomOf(found)) + "» (висота " + InfMetres(found.h) + "). До неї буде неможливо дістатися.";
             _infraPendingHint = "Якщо вам так підходить, залиште як є. Або поверніть меблі як було й посуньте їх убік чи пересуньте розетку на сторінці «Стіни».";
             _infraPendingNet = found.net;
             _pendingRevert = UndoAction;
+            if (InfMovable(found) && InfOpenPlace(found, out _))
+            {
+                InfraPendingFix = found.kind == "socket" ? "Пересунути розетку" : found.kind == "switch" ? "Пересунути вимикач" : "Пересунути точку інтернету";
+                _infraPendingHint = "Програма може сама перенести її на вільне місце поруч. Або залиште як є чи поверніть меблі.";
+                _pendingFix = () =>
+                {
+                    PrepareInfra();
+                    InfUncover(it => InfHides(piece, it));
+                    RefreshInfra(false);
+                    _error = false;
+                    _message = "«" + title + "» стоїть, а закрите меблями перенесено на вільне місце стіни.";
+                    Version++;
+                };
+            }
+
             Version++;
         }
 
@@ -355,7 +508,12 @@ namespace VRoom
             var sp = cam.WorldToScreenPoint(new Vector3(it.x, it.h, it.z));
             if (sp.z <= 0f) return false;
             gui = new Vector2(sp.x, Screen.height - sp.y);
-            return view.Contains(gui);
+            if (!view.Contains(gui)) return false;
+
+            // a socket or a switch behind a wall cannot be seen, so it cannot be taken either: the drag moves the view
+            var from = cam.transform.position;
+            var to = new Vector3(it.x + it.nx * 0.05f, it.h, it.z + it.nz * 0.05f) - from;
+            return (_infraDrag && it.id == _infraSel) || !IsHiddenByWall(new Ray(from, to.normalized), to.magnitude);
         }
 
         // the point of the floor plan under the mouse, on the plane at a height (the 2D plan looks straight down)
@@ -468,6 +626,40 @@ namespace VRoom
             it.x = trial.x; it.z = trial.z; it.nx = trial.nx; it.nz = trial.nz; it.h = height;
         }
 
+        // The piece of the section being edited that is under the mouse, or null.
+        InfraItem InfUnder(Camera cam, Vector2 mouse, float s)
+        {
+            int en = InfEditNet();
+            if (en < 0 || _infraMode != 1) return null;
+            bool walls = LayerView != 1;
+            InfraItem hit = null;
+            float best = 18f * s;
+            foreach (var it in _infra)
+            {
+                if (it.net != en || (walls && !InfOnWalls(it)) || !InfScreen(cam, it, out var g)) continue;
+                float d = Vector2.Distance(g, mouse);
+                if (d < best) { best = d; hit = it; }
+            }
+
+            return hit;
+        }
+
+        // Does a left click here belong to the networks? Their pieces are drawn above the furniture, so they are taken before it: a socket
+        // behind a cupboard, the choice of its look, and the place of a new piece.
+        bool InfTakesClick(Camera cam, Vector2 mouse, float s)
+        {
+            if (InfEditNet() < 0 || _infraMode != 1) return false;
+            if (_infraAdding != null) return true;
+            var chosen = InfSelected();
+            if (LayerView != 1 && chosen != null && chosen.kind == "socket" && InfScreen(cam, chosen, out var g))
+            {
+                if (InfVariantButton(g, s).Contains(mouse)) return true;
+                for (int k = 1; _infraVariantOpen && k <= 5; k++) if (InfVariantOption(g, s, k).Contains(mouse)) return true;
+            }
+
+            return InfUnder(cam, mouse, s) != null;
+        }
+
         void InfraGUI()
         {
             int en = InfEditNet();
@@ -530,6 +722,7 @@ namespace VRoom
                                 if (!InfVariantOption(sg, s, k).Contains(e.mousePosition)) continue;
                                 PushUndo();
                                 chosen.gang = k;
+                                _infraManual = true;
                                 _infraVariantOpen = false;
                                 RefreshInfra(false);
                                 e.Use();
@@ -556,15 +749,7 @@ namespace VRoom
                     return;
                 }
 
-                InfraItem hit = null;
-                float best = 18f * s;
-                foreach (var it in _infra)
-                {
-                    if (it.net != en || (walls && !InfOnWalls(it)) || !InfScreen(cam, it, out var g)) continue;
-                    float d = Vector2.Distance(g, e.mousePosition);
-                    if (d < best) { best = d; hit = it; }
-                }
-
+                var hit = InfUnder(cam, e.mousePosition, s);
                 if (hit != null)
                 {
                     if (_infraSel != hit.id) _infraVariantOpen = false;

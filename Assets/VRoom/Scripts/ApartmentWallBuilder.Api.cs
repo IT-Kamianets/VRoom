@@ -26,6 +26,10 @@ namespace VRoom
 
         float ReservedRightPx(float s) => UseShell ? 0f : (WinW + 60f + ToolW) * s;
 
+        /// <summary>Where the editor screen shows its message now (screen pixels from the top), or an empty rectangle: no size or name is drawn over it.</summary>
+        public Rect MessageArea { get; set; }
+        bool UnderMessage(Rect r) => MessageArea.width > 0f && MessageArea.Overlaps(r);
+
         bool OverUi(Vector2 mouse, float s)
         {
             if (UseShell) return PointerOverUi != null && PointerOverUi();
@@ -58,8 +62,8 @@ namespace VRoom
         public int ProjectCount => _projects.Count;
         public int CurrentProject => _cur;
         public string ProjectNameAt(int i) => _projects[i].name;
-        public int WallsIn(int i) => i == _cur ? _walls.Count : _projects[i].walls.Count;
-        public bool ClosedIn(int i) => i == _cur ? _closed : _projects[i].closed;
+        public int WallsIn(int i) => i == _cur ? LowerWalls.Count : _projects[i].walls.Count;
+        public bool ClosedIn(int i) => i == _cur ? (_floorIndex == 0 ? _closed : _other.closed) : _projects[i].closed;
         public int WallCount => _walls.Count;
         public int InnerCount => _inner.Count;
         public bool Closed => _closed;
@@ -70,6 +74,9 @@ namespace VRoom
         public bool CanRedo => _redo.Count > 0;
         public string Message => _message;
         public bool MessageIsError => _error;
+
+        /// <summary>Shows a hint of the shell in the same place as the messages of the plan.</summary>
+        public void Tell(string text) { _message = text; _error = false; Version++; }
 
         /// <summary>The area inside a closed contour, in square metres (0 while it is open).</summary>
         public float Area
@@ -210,6 +217,7 @@ namespace VRoom
             bool technical = LayerView == 1, empty = LayerView == 2;
             if (_floor != null) _floor.SetActive(LayerView == 0);
             ShowFittings(!empty);
+            foreach (var piece in _furniture) ShowPiece(piece);
             if (_innerObject != null)
             {
                 _innerObject.SetActive(!empty);
@@ -225,6 +233,14 @@ namespace VRoom
 
             ApplyNetworks();
             ApplyFinishes();
+            ShowOther();
+        }
+
+        // The empty view has no furniture. Only the pictures are switched off, so the pieces stay in the project as they are.
+        void ShowPiece(GameObject piece)
+        {
+            if (piece == null) return;
+            foreach (var r in piece.GetComponentsInChildren<Renderer>(true)) r.enabled = LayerView != 2;
         }
 
         // Walls turn see-through in the technical view, so the networks inside the rooms can be seen through them.

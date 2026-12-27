@@ -33,6 +33,7 @@ namespace VRoom
             var cam = Camera.main;
             if (cam == null) return;
             _plan2D = !_plan2D;
+            _keyUse = false;   // F may be let go on the plan, where nobody listens
             _selected = -1;
             _drawInner = false;
             _drawStart = null;
@@ -57,9 +58,14 @@ namespace VRoom
                 FrameCamera(Points());
                 _message = "";
             }
+
+            ShowOther();
         }
 
         // Looks straight down at the contour, in the part of the screen the window does not cover.
+        /// <summary>The part of the picture on the left that a menu covers, in pixels: the plan stands beside it.</summary>
+        public float PlanLeftPx { get; set; }
+
         void FramePlan(List<Vector2> pts)
         {
             var cam = Camera.main;
@@ -76,14 +82,15 @@ namespace VRoom
             var extent = Vector2.Max(max - min, new Vector2(6f, 6f)) + new Vector2(2f, 2f);
             float s = Screen.height / 900f;
             float freeRight = Mathf.Clamp(1f - ReservedRightPx(s) / Screen.width, 0.35f, 0.95f);
+            float freeLeft = Mathf.Clamp(PlanLeftPx / Mathf.Max(cam.pixelWidth, 1), 0f, freeRight * 0.4f);
             // the hint line at the bottom of the plan must not lie over the numbers either
             const float freeBottom = 0.9f;
-            float size = Mathf.Max(extent.x / (freeRight * 2f * cam.aspect), extent.y * 0.5f / freeBottom);
+            float size = Mathf.Max(extent.x / ((freeRight - freeLeft) * 2f * cam.aspect), extent.y * 0.5f / freeBottom);
             float visibleWidth = 2f * size * cam.aspect;
             cam.orthographic = true;
             cam.orthographicSize = size;
             cam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
-            cam.transform.position = new Vector3(centre.x + (0.5f - freeRight * 0.5f) * visibleWidth, 40f, centre.y - (1f - freeBottom) * 0.5f * 2f * size);
+            cam.transform.position = new Vector3(centre.x + (0.5f - (freeLeft + freeRight) * 0.5f) * visibleWidth, 40f, centre.y - (1f - freeBottom) * 0.5f * 2f * size);
         }
 
         static Vector2 WorldToGui(Camera cam, Vector2 p)
@@ -192,7 +199,9 @@ namespace VRoom
             if (e.type == EventType.Repaint)
             {
                 DrawGrid(cam);
+                DrawFloorBelow(cam, s);
                 DrawInnerRepaint(cam, s, overWindow);
+                DrawStairsPlan(cam, s);
                 DrawRoomsRepaint(cam, s, overWindow);
 
                 for (int i = 0; i < n; i++)
@@ -209,6 +218,7 @@ namespace VRoom
                     var mid = (a + b) * 0.5f + outward;
                     if (!SizeShown(wdir.magnitude, sel)) continue;
                     var lr = ExteriorLabel(cam, pts, i, s);
+                    if (UnderMessage(lr)) continue;
                     Box(lr, new Color(0.05f, 0.07f, 0.13f, 0.85f));
                     GUI.color = sel ? new Color(0.78f, 0.68f, 1f) : Color.white;
                     GUI.Label(lr, wdir.magnitude.ToString("0.00", CultureInfo.InvariantCulture) + " м", _planLabel);

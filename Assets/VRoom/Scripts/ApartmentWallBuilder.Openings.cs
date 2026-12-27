@@ -204,6 +204,7 @@ namespace VRoom
             public float angle, target;
             public GameObject look, frame;   // the leaf with its handle, and the frame in the wall when the model has one
             public DoorModels.Cut cut;
+            public Mesh plain;               // the leaf made for this door alone, when it has no model
             public float inset;              // from the side of the opening to the leaf
         }
 
@@ -241,7 +242,7 @@ namespace VRoom
 
         void BuildDoors()
         {
-            foreach (var d in _doorObjs) if (d.cut != null) d.cut.users--;
+            foreach (var d in _doorObjs) UndressDoor(d);
             _doorTry = null;
             if (_doorsRoot != null) Destroy(_doorsRoot);
             _doorsRoot = null;
@@ -439,6 +440,8 @@ namespace VRoom
 
         // ---------------------------------------------------------------- placing
 
+        string DoorAtStairsText => _floorIndex == 1 ? "За цими дверима проріз сходів: поставте двері далі від нього." : "Ці двері закриють сходи: поставте двері далі від них.";
+
         bool TryPlacement(int kind, int index, float t, bool window, out Opening op, out string error)
         {
             op = default;
@@ -466,7 +469,7 @@ namespace VRoom
             op = new Opening { pos = pos, width = w, sill = sill, height = h, window = window, hingeEnd = !window && _placeHingeEnd, swingBack = !window && _placeSwingBack };
             if (!window && DoorAtStairs(kind, index, op))
             {
-                error = _floorIndex == 1 ? "За цими дверима проріз сходів: поставте двері далі від нього." : "Ці двері закриють сходи: поставте двері далі від них.";
+                error = DoorAtStairsText;
                 return false;
             }
 
@@ -688,9 +691,12 @@ namespace VRoom
             if (pos - w * 0.5f < 0.05f || pos + w * 0.5f > len - 0.05f) { Fail("Отвір виходить за стіну: довжина " + len.ToString("0.00", CultureInfo.InvariantCulture) + " м."); return; }
             if (OverlapsOthers(_selOpKind, _selOpWall, pos, w, _selOpIdx)) { Fail("Тут уже є інший отвір."); return; }
 
+            var edited = new Opening { pos = pos, width = w, sill = sill, height = h, window = old.window, closed = old.closed, hingeEnd = old.hingeEnd, swingBack = old.swingBack, style = old.style };
+            if (!edited.window && DoorAtStairs(_selOpKind, _selOpWall, edited)) { Fail(DoorAtStairsText); return; }
+
             PushUndo();
             var copy = (Opening[])ops.Clone();
-            copy[_selOpIdx] = new Opening { pos = pos, width = w, sill = sill, height = h, window = old.window, closed = old.closed, hingeEnd = old.hingeEnd, swingBack = old.swingBack, style = old.style };
+            copy[_selOpIdx] = edited;
             SetOps(_selOpKind, _selOpWall, copy);
             _error = false;
             _message = (old.window ? "Вікно" : "Двері") + " змінено.";

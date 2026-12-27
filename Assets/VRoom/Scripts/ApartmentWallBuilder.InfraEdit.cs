@@ -151,7 +151,7 @@ namespace VRoom
 
         public bool InfraHasSelection => InfSelected() != null;
         public string InfraSelLabel { get { var it = InfSelected(); return it == null ? "" : InfDef(it.kind).label; } }
-        public float InfraSelHeight { get { var it = InfSelected(); return it == null ? 0f : it.h; } }
+        public float InfraSelHeight { get { var it = InfSelected(); return it == null ? 0f : it.kind == "lamp" ? InfLampH(it) : it.h; } }
 
         /// <summary>Where the selected piece stands: the room it is in.</summary>
         public string InfraSelRoom { get { var it = InfSelected(); return it == null ? "" : InfName(InfRoomOf(it)); } }
@@ -164,7 +164,9 @@ namespace VRoom
             PushUndo();
             _infraBackup = InfClone(it);
             _infraBackupNew = false;
-            it.h = Mathf.Clamp(Mathf.Round((it.h + delta) * 100f) / 100f, 0f, InfTop());
+            float from = it.kind == "lamp" ? InfLampH(it) : it.h;   // a lamp of an old project hangs at the ceiling, whatever is written
+            it.h = Mathf.Clamp(Mathf.Round((from + delta) * 100f) / 100f, 0f, InfTop());
+            if (it.kind == "lamp" && InfOldLamp(it)) it.h += delta < 0f ? -0.01f : 0.01f;   // this very height means "at the ceiling"
             RefreshInfra(false);
             InfAfterChange();
         }
@@ -243,7 +245,8 @@ namespace VRoom
                         socketsOf[r] = socketsOf.TryGetValue(r, out var cnt) ? cnt + 1 : 1;
                         if (it.h < 0.3f - 1e-3f) Warn(it, "Розетку в приміщенні " + room + " встановлено надто низько: " + InfMetres(it.h) + " від підлоги. Згідно з ПУЕ розетки розміщують на висоті не менше ніж 0,3 м.");
                         if (it.h > 1.6f) Warn(it, "Розетку в приміщенні " + room + " встановлено надто високо: " + InfMetres(it.h) + ". Звичайна висота розеток — до 1,6 м від підлоги.");
-                        if (rk == RoomKind.Kitchen && (it.h < 0.9f || it.h > 1.3f) && it.h >= 0.3f) Warn(it, "Розетку на кухні (" + InfMetres(it.h) + ") рекомендовано встановлювати над стільницею, на висоті 1,0–1,2 м.");
+                        bool lowInLiving = it.h < 0.5f && r >= 0 && r < _rooms.Count && KitchenLiving(_rooms[r].name);   // by the sofa, not over the worktop
+                        if (rk == RoomKind.Kitchen && !lowInLiving && (it.h < 0.9f || it.h > 1.3f) && it.h >= 0.3f) Warn(it, "Розетку на кухні (" + InfMetres(it.h) + ") рекомендовано встановлювати над стільницею, на висоті 1,0–1,2 м.");
                         if (rk == RoomKind.Bath)
                         {
                             if (it.h < 1.0f) Warn(it, "У санвузлі розетку (" + InfMetres(it.h) + ") слід встановлювати не нижче ніж 1,0 м від підлоги, у вологозахищеному виконанні (IP44) та через пристрій захисного відключення.");
@@ -387,7 +390,7 @@ namespace VRoom
                 {
                     if (o == it || o.kind == "lamp") continue;
                     float near = Vector2.Distance(InfP(o), s.p);
-                    if (near < (o.net == 1 && it.kind == "socket" ? 0.6f : o.kind == "radiator" ? Mathf.Max(0.3f, o.w * 0.5f + 0.1f) : 0.25f)) { taken = true; break; }
+                    if (near < (it.kind == "socket" && (o.kind == "cooker" || o.kind == "gasriser") ? 0.55f : o.net == 1 && it.kind == "socket" ? 0.6f : o.kind == "radiator" ? Mathf.Max(0.3f, o.w * 0.5f + 0.1f) : 0.25f)) { taken = true; break; }
                 }
 
                 if (taken) continue;

@@ -64,7 +64,7 @@ namespace VRoom
             if (_ceiling != null) _ceiling.SetActive(mode == CamMode.Walk);
             if (_glass != null) _glass.SetActive(mode == CamMode.Walk);
             _looking = false;
-            _keyForward = _keyBack = _keyLeft = _keyRight = _keyRun = _keyTurnLeft = _keyTurnRight = false;
+            _keyForward = _keyBack = _keyLeft = _keyRight = _keyRun = _keyTurnLeft = _keyTurnRight = _keyUse = false;
             _topViewBackPitch = -1f;
             _error = false;
 

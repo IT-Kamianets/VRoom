@@ -62,6 +62,7 @@ namespace VRoom
         int _page, _catalogPage;
         List<ProjectInfo> _projects = new List<ProjectInfo>();
         List<AssetraCatalog.Item> _catalog;
+        string _catalogError;   // Assetra did not answer: only the doors of the program are listed
         bool _busy;
 
         public void Init(Transform head, TMP_FontAsset font, string tvClientJson, ApartmentWallBuilder builder)
@@ -344,7 +345,7 @@ namespace VRoom
             if (!HasScene) return;
             ShowingTools = false;
             Show(true);   // on the left, like the tools: the room stays in view while choosing
-            if (_catalog == null)
+            if (_catalog == null || _catalogError != null)
             {
                 Page("Меблі з Assetra", "Завантаження каталогу…");
                 _catalogShown = true;
@@ -358,14 +359,12 @@ namespace VRoom
                         return byCategory != 0 ? byCategory : string.Compare(a.Title, b.Title, StringComparison.CurrentCulture);
                     });
                     _catalog = items;
+                    _catalogError = null;
                 }
                 catch (Exception e)
                 {
-                    if (this == null) return;
-                    Page("Каталог не відкрився", e.Message, Bad);
-                    Add("Спробувати ще", ShowCatalog);
-                    Add("Закрити", Hide);
-                    return;
+                    _catalog = new List<AssetraCatalog.Item>(DoorCatalog.Items);   // the doors come with the program
+                    _catalogError = e.Message;
                 }
 
                 if (this == null) return;
@@ -380,6 +379,7 @@ namespace VRoom
             int pages = Mathf.Max(1, (_catalog.Count + CatalogPageSize - 1) / CatalogPageSize);
             _catalogPage = Mathf.Clamp(_catalogPage, 0, pages - 1);
             Page("Меблі з Assetra", _catalog.Count == 0 ? "Каталог порожній." : "Виберіть модель, потім наведіть промінь на підлогу й натисніть. Сторінка " + (_catalogPage + 1) + " з " + pages + ".");
+            if (_catalogError != null) Line("Меблі не завантажилися: " + _catalogError, 0.028f, Bad);
             _catalogShown = true;
             int from = _catalogPage * CatalogPageSize;
             for (int i = from; i < Mathf.Min(from + CatalogPageSize, _catalog.Count); i++)
@@ -397,6 +397,7 @@ namespace VRoom
             if (pages > 1)
                 Pair(_catalogPage > 0 ? "‹ Назад" : null, () => { _catalogPage--; CatalogPage(); },
                      _catalogPage < pages - 1 ? "Далі ›" : null, () => { _catalogPage++; CatalogPage(); });
+            if (_catalogError != null) Add("Спробувати ще", ShowCatalog);
             Add("Закрити", Hide);
         }
 

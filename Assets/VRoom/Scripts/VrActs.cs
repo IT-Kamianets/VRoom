@@ -90,7 +90,7 @@ namespace VRoom
 
         public void Press()
         {
-            if (_hover >= 0) _builder.DoAct(_hover);
+            if (_hover >= 0 && _builder.ActSignature == _signature) _builder.DoAct(_hover);
         }
 
         void Build()

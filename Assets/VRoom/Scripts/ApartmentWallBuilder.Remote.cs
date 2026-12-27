@@ -92,8 +92,17 @@ namespace VRoom
                     if (problem != null) { RemoteStatus = "error: " + problem; return; }
                 }
 
+                int floor = _floorIndex, project = _cur;
                 var piece = await LoadPiece(item.Title, item.PlayUrl);
                 if (this == null || piece == null) return;
+                if (floor != _floorIndex || project != _cur)
+                {
+                    // the person went up or down the stairs meanwhile: the place was chosen on the other floor
+                    _info.Remove(piece);
+                    Destroy(piece);
+                    RemoteStatus = "error: Поки модель завантажувалася, відкрили інший поверх або проєкт. Нічого не поставлено, повторіть команду.";
+                    return;
+                }
 
                 string reason = "";
                 bool placed = false;
@@ -439,7 +448,10 @@ namespace VRoom
             query = RemoteCleanQuery(query);
             var otherFloor = RemoteFloor(ref room, false);
             if (otherFloor != null) { RemoteStatus = "error: " + otherFloor; return; }
-            if (string.IsNullOrWhiteSpace(room) && !RemoteFloorNamed && !(all && RemoteMeansEverything(query))) RemoteGoToPiece(query);
+            // "видали все / усі меблі": the words mean every piece, not a name.
+            bool everything = all && RemoteMeansEverything(query);
+            if (!everything) query = Regex.Replace(query, @"(^|\|)\s*(всі|усі|все|усе|all|все)\s+", "$1", RegexOptions.IgnoreCase);   // "всі столи" names the tables
+            if (string.IsNullOrWhiteSpace(room) && !RemoteFloorNamed && !everything) RemoteGoToPiece(query);
             int roomIndex = -1;
             // "з квартири", "з усього дому", "*": the whole apartment is no room at all.
             if (RemoteWholeApartment(room)) room = "";
@@ -451,9 +463,6 @@ namespace VRoom
                 if (roomIndex < 0) { RemoteStatus = "error: Кімнати «" + room.Trim() + "» немає. На плані: " + RemoteRoomNamesText() + "."; return; }
             }
 
-            // "видали все / усі меблі": the words mean every piece, not a name.
-            bool everything = all && RemoteMeansEverything(query);
-            if (!everything) query = Regex.Replace(query, @"(^|\|)\s*(всі|усі|все|усе|all|все)\s+", "$1", RegexOptions.IgnoreCase);   // "всі столи" names the tables
             int removed = 0;
             var titles = new List<string>();
             bool InRoom(GameObject piece) => roomIndex < 0 || RoomOfPiece(piece) == roomIndex;
@@ -734,9 +743,26 @@ namespace VRoom
             RemoteFloorNamed = floor >= 0;
             if (floor == 1 && !_hasUpper) return "2 поверху в цьому проекті немає. Його додає кнопка «+ 2 поверх» угорі: спершу треба вибрати місце для сходів.";
             if (!_hasUpper) return null;
-            if (floor < 0 && !string.IsNullOrWhiteSpace(room) && !RemoteWholeApartment(room) && RoomIndexOn(_floorIndex, room) < 0 && RoomIndexOn(1 - _floorIndex, room) >= 0) floor = 1 - _floorIndex;
+            if (floor < 0 && !string.IsNullOrWhiteSpace(room) && !RemoteWholeApartment(room)) floor = FloorOfRoom(room);
             if (!lookOnly && floor >= 0) RemoteOpenFloor(floor);
             return null;
+        }
+
+        // The floor that has the room, or -1. The very name wins over a similar one ("Спальня 2" upstairs over "Спальня 1" here), the open floor over the other.
+        int FloorOfRoom(string room)
+        {
+            var wanted = Fold(room).Trim();
+            bool Named(int floor)
+            {
+                bool has = false;
+                OnFloor(floor, () => { PrepareInfra(); for (int i = 0; i < _rooms.Count; i++) if (Fold(NameOf(i)).Trim() == wanted) has = true; });
+                return has;
+            }
+
+            int here = _floorIndex, there = 1 - _floorIndex;
+            if (wanted.Length > 0 && Named(here)) return here;
+            if (wanted.Length > 0 && Named(there)) return there;
+            return RoomIndexOn(here, room) >= 0 ? here : RoomIndexOn(there, room) >= 0 ? there : -1;
         }
 
         int RoomIndexOn(int floor, string room)
@@ -779,7 +805,7 @@ namespace VRoom
                 return a == 1 || b == 1 ? "2 поверху в цьому проекті немає. Його додає кнопка «+ 2 поверх» угорі: спершу треба вибрати місце для сходів." : null;
             }
 
-            int Where(string name) => string.IsNullOrWhiteSpace(name) ? -1 : RoomIndexOn(_floorIndex, name) >= 0 ? _floorIndex : RoomIndexOn(1 - _floorIndex, name) >= 0 ? 1 - _floorIndex : -1;
+            int Where(string name) => string.IsNullOrWhiteSpace(name) ? -1 : FloorOfRoom(name);
             if (a < 0) a = Where(source);
             if (b < 0) b = Where(target);
             if (a < 0)

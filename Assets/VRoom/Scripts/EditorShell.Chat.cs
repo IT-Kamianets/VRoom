@@ -854,6 +854,8 @@ namespace VRoom
                         }
                         else failure = ChatFailure(create);
                     }
+
+                    if (_chatStopped) { failure = null; break; }   // stopped while the session was being made
                 }
 
                 if (failure == null)

@@ -94,6 +94,13 @@ namespace VRoom
         public void ShutNow()
         {
             CloseAll();
+            for (int i = 0; i < _doors.Count; i++)
+            {
+                // the buttons hang where the doors are
+                _doors[i].localPosition = _cut.pivots[i];
+                _doors[i].localRotation = Quaternion.identity;
+            }
+
             if (_cut != null) Show(false);
             enabled = false;
         }

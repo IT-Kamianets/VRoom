@@ -61,6 +61,7 @@ namespace VRoom
         GameObject _finishRoot, _finishCeilingRoot;
         float _finTop = 2.7f;
         readonly Dictionary<string, Material> _finishMaterials = new Dictionary<string, Material>();
+        readonly Dictionary<string, Material> _litCeilings = new Dictionary<string, Material>();
         bool _finishPage;
         Vector2 _finishPress;
         bool _finishPressed;
@@ -353,6 +354,13 @@ namespace VRoom
         // as the light that the walls and the floor throw back would show it.
         static Material LitFromBelow(Material m) => Glow(m, 0.5f);
 
+        // One for every covering, not one for every time the ceilings are built.
+        Material LitCeilingMaterial(FinishItem it)
+        {
+            if (!_litCeilings.TryGetValue(it.id, out var lit) || lit == null) _litCeilings[it.id] = lit = LitFromBelow(new Material(FinishMaterial(it)));
+            return lit;
+        }
+
         static Material Glow(Material m, float share)
         {
             if (!m.HasProperty("_EmissionColor")) return m;
@@ -491,7 +499,7 @@ namespace VRoom
                     else if (_finishCeilingRoot != null)
                     {
                         var made = FinishObject(_finishCeilingRoot.transform, "Ceiling " + r, ceilings[r], ceilItems[r]).GetComponent<MeshRenderer>();
-                        made.sharedMaterial = LitFromBelow(new Material(made.sharedMaterial));
+                        made.sharedMaterial = LitCeilingMaterial(ceilItems[r]);
                     }
                 }
             }

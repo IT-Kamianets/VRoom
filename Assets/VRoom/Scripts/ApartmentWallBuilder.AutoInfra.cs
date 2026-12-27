@@ -599,7 +599,9 @@ namespace VRoom
 
         const float InfOldLampH = 2.62f;   // lamps of the projects saved before the height followed the ceiling
 
-        float InfLampH(InfraItem it) => Mathf.Abs(it.h - InfOldLampH) < 0.005f ? InfTop() - 0.02f : Mathf.Min(it.h, InfTop() - 0.02f);
+        static bool InfOldLamp(InfraItem it) => Mathf.Abs(it.h - InfOldLampH) < 0.005f;
+
+        float InfLampH(InfraItem it) => InfOldLamp(it) ? InfTop() - 0.02f : Mathf.Min(it.h, InfTop() - 0.02f);
 
         /// <summary>The room a window heats and lights: the one inside, for a window to the street and for a window to a balcony alike (-1 = none).</summary>
         int InfWindowRoom(InfraDoor d, out Vector2 inward)

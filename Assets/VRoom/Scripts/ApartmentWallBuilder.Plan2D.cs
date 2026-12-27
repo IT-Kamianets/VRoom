@@ -33,6 +33,7 @@ namespace VRoom
             var cam = Camera.main;
             if (cam == null) return;
             _plan2D = !_plan2D;
+            _keyUse = false;   // F may be let go on the plan, where nobody listens
             _selected = -1;
             _drawInner = false;
             _drawStart = null;

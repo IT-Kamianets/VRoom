@@ -126,7 +126,7 @@ namespace VRoom
                     body.rect.sizeDelta = new Vector2(x + side, side);
                 }
 
-                var button = Btn(body.rect, "", side, ActGlass, TextC, () => _b.DoAct(index));
+                var button = Btn(body.rect, "", side, ActGlass, TextC, () => { if (_b.ActSignature == signature) _b.DoAct(index); });   // the list may have changed since the buttons were made
                 var glass = (Image)button.targetGraphic;
                 glass.sprite = ActIcons.Get("glass");
                 glass.type = Image.Type.Simple;

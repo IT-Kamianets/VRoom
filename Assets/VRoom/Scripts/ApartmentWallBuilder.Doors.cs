@@ -37,7 +37,7 @@ namespace VRoom
                 AddBox(box, Vector2.zero, new Vector2(0f, 1f), 0f, length, 0.02f, 0f, height);   // along the local z axis from the hinge
                 var leaf = new GameObject("Leaf", typeof(MeshFilter), typeof(MeshRenderer));
                 leaf.transform.SetParent(d.look.transform, false);
-                leaf.GetComponent<MeshFilter>().sharedMesh = box.ToMesh("Door");
+                leaf.GetComponent<MeshFilter>().sharedMesh = d.plain = box.ToMesh("Door");
                 leaf.GetComponent<MeshRenderer>().sharedMaterial = DoorPaint.Wood;
                 DoorHandle.Add(d.look.transform, length, height);
             }
@@ -69,6 +69,8 @@ namespace VRoom
         {
             if (d.cut != null) d.cut.users--;
             d.cut = null;
+            if (d.plain != null) Destroy(d.plain);   // a mesh does not go with its object
+            d.plain = null;
             if (d.look != null) Destroy(d.look);
             if (d.frame != null) Destroy(d.frame);
             d.look = d.frame = null;
@@ -102,6 +104,7 @@ namespace VRoom
         public void UiPickDoor(string style)
         {
             if (!Ready || _walls.Count == 0) { Fail("Спочатку побудуйте стіни квартири."); Version++; return; }
+            CancelPlacing();   // a piece still on its way must not come into the hand beside the door
             EndCarry(false);
             SelectFurniture(null);
             TryDoor(null);

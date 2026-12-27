@@ -204,6 +204,8 @@ namespace VRoom
             _confirmDialog = _quitDialog = null;
             _furnMenu = null;
             _furnMenuSignature = "";
+            _stairsMenu = null;
+            _stairsMenuSignature = "";
             _b.HideGuiOverlay = false;
             // nothing but the colours changes: the side panel, the page and the open menu stay as they were
             bool menuWasOpen = _accountMenu != null;

@@ -260,6 +260,7 @@ namespace VRoom
             _infraVariantOpen = false;
             _pendingRevert = null;
             UiEndDoorPick();
+            if (_placingModel) { CancelPlacing(); _message = ""; }
             if (_carry != null) EndCarry(false);
             _selFurniture = _hoverFurniture = _pressPiece = null;
             _menuOpen = false;

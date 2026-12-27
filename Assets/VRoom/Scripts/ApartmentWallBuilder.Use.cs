@@ -348,7 +348,13 @@ namespace VRoom
                 var near = info.Local.ClosestPoint(local);
                 if (new Vector2(local.x - near.x, local.z - near.z).magnitude > 0.85f || Mathf.Abs(piece.transform.position.y - table.transform.position.y) > 0.3f) continue;
                 float d = Vector2.Distance(new Vector2(middle.x, middle.z), new Vector2(eye.x, eye.z));
-                if (d < best) { best = d; chair = piece; }
+                if (d >= best) continue;
+                // a chair of the next room may be as near, behind the wall
+                var edge = table.transform.TransformPoint(near);
+                var way = middle - new Vector3(edge.x, middle.y, edge.z);
+                if (way.magnitude > 0.01f && IsHiddenByWall(new Ray(middle - way, way.normalized), way.magnitude)) continue;
+                best = d;
+                chair = piece;
             }
 
             if (chair == null) { Say("Біля цього столу немає стільця. Поставте його поруч — і можна буде сісти.", true); return; }

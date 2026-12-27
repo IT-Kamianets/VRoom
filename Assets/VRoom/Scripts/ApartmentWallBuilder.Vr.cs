@@ -230,6 +230,7 @@ namespace VRoom
         public void VrCancel()
         {
             UiEndDoorPick();
+            CancelPlacing();
             if (_carry != null) EndCarry(false);
             _selFurniture = null;
             _hoverFurniture = null;

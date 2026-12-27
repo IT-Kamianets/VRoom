@@ -123,6 +123,15 @@ namespace VRoom
 
         // ---------------------------------------------------------------- downloading a model
 
+        int _placingRun;   // the download that is awaited; an older one that comes later is thrown away
+
+        // The model that is being downloaded is not wanted any more: another floor, another project, a door instead of it.
+        void CancelPlacing()
+        {
+            _placingRun++;
+            _placingModel = false;
+        }
+
         public async void PlaceModel(string title, string url)
         {
             if (!Ready || _walls.Count == 0) { Fail("Спочатку побудуйте стіни квартири."); Version++; return; }
@@ -131,6 +140,7 @@ namespace VRoom
             EndCarry(false);
             SelectFurniture(null);
             _placingModel = true;
+            int run = ++_placingRun;
             _error = false;
             _message = "Завантажуємо «" + title + "»…";
             Version++;
@@ -139,17 +149,19 @@ namespace VRoom
             {
                 var root = await LoadPiece(title, url);
                 if (this == null) return;
+                if (run != _placingRun) { _info.Remove(root); Destroy(root); return; }
                 BeginCarry(root, false);
                 _message = "«" + title + "»: клацніть, щоб поставити. R — повернути, Esc — закінчити.";
             }
             catch (Exception exception)
             {
+                if (run != _placingRun) return;
                 _error = true;
                 _message = "Не вдалося завантажити «" + title + "»: " + exception.Message;
             }
             finally
             {
-                _placingModel = false;
+                if (run == _placingRun) _placingModel = false;
                 Version++;
             }
         }
@@ -270,7 +282,7 @@ namespace VRoom
         {
             _set.token++;
             _restoring = new List<Piece>();
-            _placingModel = false;
+            CancelPlacing();
             _failedPieces.Clear();
             if (_carry != null) { _info.Remove(_carry); Destroy(_carry); }
             _carry = null;
@@ -309,10 +321,11 @@ namespace VRoom
                 {
                     GameObject root = null;
                     try { root = await LoadPiece(piece.title, AssetraCatalog.ForDevice(piece.url)); }
-                    catch (Exception exception) { failed++; set.failed.Add(piece); Debug.LogWarning("Не вдалося відновити «" + piece.title + "»: " + exception.Message); }
+                    catch (Exception exception) { Debug.LogWarning("Не вдалося відновити «" + piece.title + "»: " + exception.Message); }
                     if (this == null) return;
                     if (token != set.token) { if (root != null) { _info.Remove(root); Destroy(root); } return; }
-                    if (root != null)
+                    if (root == null) { failed++; set.failed.Add(piece); }   // only of the restoring that still counts, or the piece would be saved twice
+                    else
                     {
                         root.transform.SetParent(set.root, false);
                         root.transform.localPosition = new Vector3(piece.x, piece.y, piece.z);

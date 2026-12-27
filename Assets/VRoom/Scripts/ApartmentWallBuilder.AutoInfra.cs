@@ -88,6 +88,7 @@ namespace VRoom
             _infraSel = -1;
             _infraAdding = null;
             GenerateInfra();
+            InfUncoverAll();
             RefreshInfra(true);
             return _infraReport;
         }
@@ -113,7 +114,7 @@ namespace VRoom
             if (HasWord(name, "кухн", "кухон", "студі")) return RoomKind.Kitchen;
             if (HasWord(name, "ван", "санвуз", "туалет", "душ", "wc", "убор", "вбирал", "с/в")) return RoomKind.Bath;
             if (HasWord(name, "балкон", "лоджі", "терас")) return RoomKind.Balcony;
-            if (HasWord(name, "коридор", "перед", "хол", "прихож", "тамбур")) return RoomKind.Hall;
+            if (HasWord(name, "коридор", "перед", "хол", "прихож", "тамбур", "сход")) return RoomKind.Hall;
             return RoomKind.Room;
         }
 
@@ -124,6 +125,12 @@ namespace VRoom
                 foreach (var stem in stems) if (word.StartsWith(stem, System.StringComparison.Ordinal)) return true;
             return false;
         }
+
+        // A place where things are kept: light and one socket, no television.
+        static bool IsStore(string name) => HasWord(name, "гардероб", "комор", "комір", "клад", "склад");
+
+        // Pipes go up through the floors: on the second floor a riser stands over the one of the first floor when that place is in the same room.
+        bool OverRiser(string kind, Vector2 p) => _floorIndex == 1 && _other.infra.Exists(i => i.kind == kind && Vector2.Distance(InfP(i), p) < 0.25f);
 
         static bool HasToilet(string name) => HasWord(name, "санвуз", "туалет", "wc", "убор", "вбирал", "с/в");
 
@@ -163,6 +170,8 @@ namespace VRoom
 
             sb.Append('|');
             foreach (var r in _rooms) sb.Append(r.name).Append('@').Append(Fx(r.area)).Append(';');
+            if (_hasUpper) sb.Append("|stairs ").Append(StairsSignature());
+            if (_floorIndex == 1) foreach (var i in _other.infra) if (i.kind.EndsWith("riser")) sb.Append('|').Append(i.kind).Append(Fx(i.x)).Append(',').Append(Fx(i.z));
             return sb.ToString();
         }
 
@@ -208,6 +217,7 @@ namespace VRoom
 
             _infraManual = false;
             GenerateInfra();
+            InfUncoverAll();
             RefreshInfra(true);
         }
 
@@ -341,11 +351,21 @@ namespace VRoom
             return m;
         }
 
+        // How far it is to the step people walk onto the stairs from on this floor.
+        float InfDStairs(Vector2 p)
+        {
+            if (!_hasUpper || _stairs == null) return 99f;
+            var plan = ThePlan();
+            var q = plan.Quad(_floorIndex == 0 ? plan.entry : plan.exit);
+            return Vector2.Distance(p, (q[0] + q[2]) * 0.5f);
+        }
+
         // The place a door leaf sweeps when it opens: a circle round the hinge as wide as the door. A socket or a switch there is hidden
         // behind the open leaf (also on the wall at right angles to the door), so such places are not used. Only the side the door opens to
         // counts: on the other side of the wall the leaf is never in the way.
         bool InfLeafZone(Vector2 p)
         {
+            if (OnStairs(p, 0.05f)) return true;   // behind the stairs nobody reaches a socket
             foreach (var d in _iDoors)
             {
                 if (d.window) continue;
@@ -359,17 +379,44 @@ namespace VRoom
 
         bool _repairInfra;   // a project was just opened: pieces that stand in a bad place are moved to a good one
 
-        /// <summary>Moves the sockets, switches and boards that stand in the doorway or where a door leaf opens to the nearest good place of the
-        /// same room. Returns true when something moved.</summary>
+        /// <summary>Moves the sockets, switches and boards that stand in the doorway, where a door leaf opens or where there is no wall any more
+        /// to the nearest good place of the same room. Returns true when something moved.</summary>
         bool InfRepair()
         {
             bool moved = false;
             foreach (var it in _infra)
             {
+                if (it.kind == "lamp" && _floorIndex == 0 && OnStairs(InfP(it), 0.05f))
+                {
+                    // there is no ceiling over the stairs any more
+                    int own = InfRoomOf(it);
+                    var free = own >= 0 ? OffStairs(InfP(it), own) : InfP(it);
+                    if (free == InfP(it)) continue;
+                    it.x = free.x;
+                    it.z = free.y;
+                    moved = true;
+                    continue;
+                }
+
                 if (it.kind != "socket" && it.kind != "switch" && it.kind != "lvpoint" && it.kind != "panel" && it.kind != "board") continue;
                 var p = InfP(it);
-                if (!InfLeafZone(p) && InfDDoor(p) >= 0.2f) continue;
+                bool loose = !InfWallFace(p, out var face, out _) || Vector2.Distance(p, face) > 0.3f;   // its wall was moved or removed
+                if (!loose && !InfLeafZone(p) && InfDDoor(p) >= 0.2f) continue;
                 int room = InfRoomOf(it);
+                if (loose)
+                {
+                    // it goes after its wall: to the nearest one that looks the same way (the room there is the one it belonged to)
+                    float near = float.MaxValue;
+                    for (int r = 0; r < _iSpots.Length; r++)
+                        foreach (var s in _iSpots[r])
+                        {
+                            float far = (s.p - p).sqrMagnitude;
+                            if (far >= near || Vector2.Dot(s.n, InfN(it)) < 0.9f) continue;
+                            near = far;
+                            room = r;
+                        }
+                }
+
                 if (room < 0 || room >= _iSpots.Length) continue;
                 float door = it.kind == "switch" ? 0.25f : it.kind == "panel" ? 0.45f : 0.5f;
                 bool found = false;
@@ -381,7 +428,7 @@ namespace VRoom
                     bool crowded = false;
                     foreach (var o in _infra)
                         if (o != it && o.net == it.net && InfRoomOf(o) == room && Vector2.Distance(InfP(o), s.p) < 0.4f) { crowded = true; break; }
-                    if (crowded) continue;
+                    if (crowded || (loose && _furniture.Exists(f => InfCovers(f, s.p, it.h)))) continue;
                     float d = (s.p - p).sqrMagnitude;
                     if (d < best) { best = d; bs = s; found = true; }
                 }
@@ -647,6 +694,17 @@ namespace VRoom
                 int r = InfWindowRoom(d, out var inward);
                 if (r < 0) continue;
                 float width = Mathf.Clamp(d.width * 0.75f, 0.5f, 1.6f);
+                var across = new Vector2(-inward.y, inward.x) * (width * 0.5f);
+                var front = d.mid + inward * 0.25f;
+                if (OnStairs(front, 0.1f) || OnStairs(front - across, 0.1f) || OnStairs(front + across, 0.1f))
+                {
+                    // the stairs run under this window: the radiator hangs on the nearest free wall beside them
+                    var by = d.mid;
+                    if (Pick(r, out var aside, s => s.corner || InfDWin(s.p) < 0.42f || !InfFree(s.p, 0.5f, 0f) || OnStairs(s.p, 0.4f) ? NEG : -Vector2.Distance(s.p, by)))
+                        rads.Add((r, aside.p, aside.n, 0.6f, -1f));
+                    continue;
+                }
+
                 if (d.sill >= 0.68f) { rads.Add((r, d.mid + inward * 0.14f, inward, width, -1f)); continue; }
 
                 // a window down to the floor: the radiator stands beside it, not across the glass
@@ -669,6 +727,8 @@ namespace VRoom
 
             // ---- the entrance and the electrical panel room
             int entrance = -1, panelRoom = -1;
+            bool byStairs = false;
+            var stairsEnd = Vector2.zero;
             for (int di = 0; di < doors.Count; di++)
             {
                 var d = doors[di];
@@ -679,6 +739,15 @@ namespace VRoom
                 entrance = di;
                 panelRoom = r;
                 if (kind[r] == RoomKind.Hall) break;
+            }
+
+            if (panelRoom < 0 && _floorIndex == 1 && _hasUpper)
+            {
+                // one comes to the second floor by the stairs: its panel is in the room they lead to
+                var plan = ThePlan();
+                stairsEnd = plan.World((plan.exit.a + plan.exit.b) * 0.5f);
+                panelRoom = RoomAtPoint(stairsEnd);
+                byStairs = panelRoom >= 0;
             }
 
             if (panelRoom < 0)
@@ -694,7 +763,7 @@ namespace VRoom
             }
 
             var lamp = new Vector2[nr];
-            for (int r = 0; r < nr; r++) lamp[r] = _rooms[r].point;
+            for (int r = 0; r < nr; r++) lamp[r] = _floorIndex == 0 ? OffStairs(_rooms[r].point, r) : _rooms[r].point;   // no lamp hangs in the stairwell
             var gasAvoid = new List<Vector2>();
 
             // ============================================================ water: a riser in every wet room, the points around it
@@ -720,7 +789,7 @@ namespace VRoom
                     float dn = 99f;
                     foreach (int o in wet) { if (o == room) continue; foreach (var t in spots[o]) dn = Mathf.Min(dn, Vector2.Distance(s.p, t.p)); }
                     if (dn >= 99f) dn = 0f;
-                    return -dn + (s.corner ? 0.6f : 0f);
+                    return -dn + (s.corner ? 0.6f : 0f) + (OverRiser("wriser", s.p) ? 20f : 0f);
                 }))
                 {
                     warn.Add("Для стояка в «" + NameOf(room) + "» немає місця.");
@@ -833,7 +902,7 @@ namespace VRoom
                 if (kind[r] != RoomKind.Bath || !waterRiser.TryGetValue(r, out var wr)) continue;
                 var wrSpot = wr;
                 int rr = r;
-                if (PickStep(r, new[] { 0.5f, 0.35f }, out heat, (s, gap) => !InfFree(s.p, 0.5f, 0.3f) || OnRadiator(s.p, 0.15f) || DUsed(rr, s.p) < gap ? NEG : -Mathf.Abs(Vector2.Distance(s.p, wrSpot.p) - 0.7f) + (s.corner ? 0.8f : 0f) - (ByBath(s) ? 2f : 0f))) { heatRoom = r; break; }
+                if (PickStep(r, new[] { 0.5f, 0.35f }, out heat, (s, gap) => !InfFree(s.p, 0.5f, 0.3f) || OnRadiator(s.p, 0.15f) || DUsed(rr, s.p) < gap ? NEG : -Mathf.Abs(Vector2.Distance(s.p, wrSpot.p) - 0.7f) + (s.corner ? 0.8f : 0f) - (ByBath(s) ? 2f : 0f) + (OverRiser("hriser", s.p) ? 20f : 0f))) { heatRoom = r; break; }
             }
             if (heatRoom >= 0) used[heatRoom].Add(heat.p);
 
@@ -842,7 +911,7 @@ namespace VRoom
             InfraSpot panel = default, board = default;
             if (panelRoom >= 0)
             {
-                var entrancePoint = entrance >= 0 ? doors[entrance].mid : _rooms[panelRoom].point;
+                var entrancePoint = entrance >= 0 ? doors[entrance].mid : byStairs ? stairsEnd : _rooms[panelRoom].point;
                 hasPanel = PickStep(panelRoom, new[] { 0.45f, 0.3f }, out panel, (s, gap) => !InfFree(s.p, gap, 0.5f) || OnRadiator(s.p, 0.3f) || DUsed(panelRoom, s.p) < 0.5f ? NEG : -Vector2.Distance(s.p, entrancePoint) - CornerCost(panelRoom, s, 0.15f));
             }
 
@@ -892,6 +961,18 @@ namespace VRoom
                         }
                         else warn.Add("Для вимикача кімнати «" + NameOf(r) + "» немає місця біля дверей.");
                     }
+                    else if (r == panelRoom && byStairs)
+                    {
+                        // one comes into this room by the stairs, so its switch is where the last step ends
+                        int r2 = r;
+                        if (Pick(r, out var top2, s => !InfFree(s.p, 0.25f, 0.2f) || OnRadiator(s.p, 0.05f) || DUsed(r2, s.p) < 0.4f ? NEG : -Vector2.Distance(s.p, stairsEnd)))
+                        {
+                            InfAdd("switch", top2.p, top2.n);
+                            used[r].Add(top2.p);
+                            nSwitches++;
+                        }
+                        else warn.Add("Для вимикача кімнати «" + NameOf(r) + "» немає місця біля сходів.");
+                    }
                     else if (r != panelRoom && toPanel == null) warn.Add("До «" + NameOf(r) + "» немає дверей: лінію не прокладено.");
                 }
 
@@ -907,18 +988,28 @@ namespace VRoom
                         case RoomKind.Bath: count = 1; height = 1.2f; break;
                         case RoomKind.Balcony: count = 1; height = 1.1f; break;
                         case RoomKind.Hall: count = 2; height = 0.3f; break;
-                        default: count = Mathf.Clamp(Mathf.CeilToInt(area / 6f), 3, 8); height = 0.3f; break;
+                        default: count = IsStore(_rooms[r].name) ? 1 : Mathf.Clamp(Mathf.CeilToInt(area / 6f), 3, 8); height = 0.3f; break;
                     }
 
                     for (int k = 0; k < count; k++)
                     {
-                        if (!PickStep(room, new[] { 0.45f, 0.25f }, out var so, (s, gap) =>
+                        bool overBath = false;   // a socket hangs over the bath only when the room has no other place at all
+
+                        float Place(InfraSpot s, float gap)
                         {
+                            if (!overBath && kind[room] == RoomKind.Bath && ByBath(s)) return NEG;
                             if (!InfFree(s.p, 0.4f, 0.3f) || OnRadiator(s.p, 0.1f) || DUsed(room, s.p) < gap) return NEG;
                             foreach (var w in _infra) if (w.net == 1 && Vector2.Distance(s.p, InfP(w)) < (kind[room] == RoomKind.Bath ? 0.7f : 0.55f)) return NEG;   // not near water
                             foreach (var g in gasAvoid) if (Vector2.Distance(s.p, g) < 0.55f) return NEG;
                             return Mathf.Min(DUsed(room, s.p), 2.5f) - 0.5f * CornerCost(room, s, 0.25f);
-                        })) break;
+                        }
+
+                        if (!PickStep(room, new[] { 0.45f, 0.25f }, out var so, Place))
+                        {
+                            overBath = true;
+                            if (kind[room] != RoomKind.Bath || !PickStep(room, new[] { 0.45f, 0.25f }, out so, Place)) break;
+                        }
+
                         used[room].Add(so.p);
                         InfAdd("socket", so.p, so.n, living && k >= 4 ? 0.3f : height);
                         nSockets++;
@@ -982,7 +1073,7 @@ namespace VRoom
             {
                 for (int r = 0; r < nr; r++)
                 {
-                    if (kind[r] != RoomKind.Room && kind[r] != RoomKind.Kitchen) continue;
+                    if ((kind[r] != RoomKind.Room && kind[r] != RoomKind.Kitchen) || IsStore(_rooms[r].name)) continue;
                     if (InfChain(panelRoom, r) == null) continue;
                     int room = r;
                     var plugs = new List<Vector2>();
@@ -1194,8 +1285,161 @@ namespace VRoom
             _hotRenderers.Clear();
         }
 
+        // Where a line at this height cannot run because of the stairs: over the stairwell there is no floor (upstairs) and no ceiling
+        // (downstairs), and a pipe above the floor downstairs would go through the steps. In the screed under the steps a pipe may lie.
+        bool LineBlocked(Vector2 p, float h, float margin)
+        {
+            if (!_hasUpper || _stairs == null) return false;
+            var plan = ThePlan();
+            var q = plan.Local(p);
+            bool low = h < 0.6f;
+            if (_floorIndex == 0 && low)
+            {
+                if (h < 0.1f) return false;
+                foreach (var part in plan.parts) if (InRect(q, part.a, part.b, margin)) return true;
+                return false;
+            }
+
+            if (_floorIndex == 0 != !low) return false;
+            foreach (var hole in plan.holes) if (InRect(q, hole.a, hole.b, margin)) return true;
+            return false;
+        }
+
+        bool LineCrosses(Vector3 a, Vector3 b)
+        {
+            if (Mathf.Abs(a.y - b.y) > 0.01f) return false;
+            float len = Vector3.Distance(a, b);
+            int n = Mathf.CeilToInt(len / 0.05f);
+            for (int i = 0; i <= n; i++)
+            {
+                var p = Vector3.Lerp(a, b, n == 0 ? 0f : i / (float)n);
+                if (LineBlocked(new Vector2(p.x, p.z), a.y, 0f)) return true;
+            }
+
+            return false;
+        }
+
+        // A line that would hang in the stairwell or go through the steps is led round the stairs, over the floor of the same room.
+        List<Vector3> InfDetour(List<Vector3> pts)
+        {
+            if (!_hasUpper || _stairs == null || _gState == null) return pts;
+            int first = -1, last = -1;
+            for (int i = 0; i + 1 < pts.Count; i++)
+            {
+                if (!LineCrosses(pts[i], pts[i + 1])) continue;
+                if (first < 0) first = i;
+                last = i + 1;
+            }
+
+            if (first < 0) return pts;
+            float h = pts[first].y;
+            bool Hugs(Vector3 p) => LineBlocked(new Vector2(p.x, p.z), h, 0.12f);   // an elbow right at the edge: the way starts one point further
+            while (first > 0 && Hugs(pts[first]) && Mathf.Abs(pts[first - 1].y - h) < 0.01f) first--;
+            while (last + 1 < pts.Count && Hugs(pts[last]) && Mathf.Abs(pts[last + 1].y - h) < 0.01f) last++;
+            for (int i = first; i <= last; i++) if (Mathf.Abs(pts[i].y - h) > 0.01f) return pts;
+            var round = InfRound(new Vector2(pts[first].x, pts[first].z), new Vector2(pts[last].x, pts[last].z), h);
+            if (round == null) return pts;
+            var result = pts.GetRange(0, first + 1);
+            foreach (var p in round) result.Add(V3(p, h));
+            result.AddRange(pts.GetRange(last, pts.Count - last));
+            return result;
+        }
+
+        // The shortest way with few turns over the cells of the rooms that keeps off the stairs; null when there is none.
+        List<Vector2> InfRound(Vector2 from, Vector2 to, float h)
+        {
+            const float Step = 0.1f;
+            int nx = Mathf.CeilToInt(_gNx * _gCell / Step), ny = Mathf.CeilToInt(_gNy * _gCell / Step);
+            Vector2 At(int i, int j) => _gLo + new Vector2((i + 0.5f) * Step, (j + 0.5f) * Step);
+            var open = new bool[nx * ny];
+            for (int j = 0; j < ny; j++)
+            {
+                for (int i = 0; i < nx; i++)
+                {
+                    var c = At(i, j);
+                    int gi = Mathf.Clamp((int)((c.x - _gLo.x) / _gCell), 0, _gNx - 1), gj = Mathf.Clamp((int)((c.y - _gLo.y) / _gCell), 0, _gNy - 1);
+                    open[j * nx + i] = CellRoom(gi, gj) >= 0 && !LineBlocked(c, h, 0.07f);
+                }
+            }
+
+            int Near(Vector2 p)
+            {
+                int best = -1;
+                float bd = 0.6f * 0.6f;
+                for (int k = 0; k < open.Length; k++)
+                {
+                    if (!open[k]) continue;
+                    float d = (At(k % nx, k / nx) - p).sqrMagnitude;
+                    if (d < bd) { bd = d; best = k; }
+                }
+
+                return best;
+            }
+
+            int a = Near(from), b = Near(to);
+            if (a < 0 || b < 0) return null;
+
+            // the state is a cell and the direction one came from, so that turns can cost something
+            var cost = new int[open.Length * 4];
+            var back = new int[open.Length * 4];
+            for (int k = 0; k < cost.Length; k++) { cost[k] = int.MaxValue; back[k] = -1; }
+            const int Turn = 6;
+            var rings = new List<Queue<int>>();   // cells by their cost: every step costs 1 or 1 + Turn
+            void Put(int state, int c)
+            {
+                while (rings.Count <= c) rings.Add(new Queue<int>());
+                rings[c].Enqueue(state);
+            }
+
+            for (int d = 0; d < 4; d++) { cost[a * 4 + d] = 0; Put(a * 4 + d, 0); }
+            int end = -1;
+            for (int c = 0; c < rings.Count && end < 0; c++)
+            {
+                while (rings[c].Count > 0)
+                {
+                    int state = rings[c].Dequeue();
+                    if (cost[state] != c) continue;
+                    int cell = state / 4, dir = state % 4;
+                    if (cell == b) { end = state; break; }
+                    int ci = cell % nx, cj = cell / nx;
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int ni = ci + (d == 0 ? 1 : d == 1 ? -1 : 0), nj = cj + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                        if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || !open[nj * nx + ni]) continue;
+                        int next = (nj * nx + ni) * 4 + d, nc = c + 1 + (d == dir ? 0 : Turn);
+                        if (nc >= cost[next]) continue;
+                        cost[next] = nc;
+                        back[next] = state;
+                        Put(next, nc);
+                    }
+                }
+            }
+
+            if (end < 0) return null;
+            var way = new List<Vector2>();
+            way.Add(At(b % nx, b / nx));
+            for (int s = end; back[s] >= 0; s = back[s])
+                if (back[s] % 4 != s % 4 || back[back[s]] < 0) way.Add(At(back[s] / 4 % nx, back[s] / 4 / nx));   // a turn, or the start
+
+            way.Reverse();
+
+            // the ends lie on the grid: bring the first and the last straight part onto the line they continue
+            if (way.Count >= 2)
+            {
+                bool x0 = Mathf.Abs(way[0].x - way[1].x) < 0.01f, x1 = Mathf.Abs(way[way.Count - 1].x - way[way.Count - 2].x) < 0.01f;
+                var s0 = x0 ? new Vector2(from.x, way[1].y) : new Vector2(way[1].x, from.y);
+                if (way.Count > 2 && !LineBlocked(s0, h, 0.02f)) { way[1] = s0; way.RemoveAt(0); }
+                int n = way.Count;
+                var s1 = x1 ? new Vector2(to.x, way[n - 2].y) : new Vector2(way[n - 2].x, to.y);
+                if (n > 2 && !LineBlocked(s1, h, 0.02f)) { way[n - 2] = s1; way.RemoveAt(n - 1); }
+            }
+
+            return way;
+        }
+
         void InfDraw(int net, float thickness, List<Vector3> pts, bool hot = false)
         {
+            pts = InfDetour(pts);
             var args = new List<object>();
             foreach (var p in pts) args.Add(p);
             if (hot) args.Add(HotColor);

@@ -171,7 +171,7 @@ namespace VRoom
                 if (VrMode)
                 {
                     if (_cur < 0 || _cur >= _projects.Count || _projects[_cur] != project) return;
-                    VrOpenProject(room.json);
+                    VrOpenProject(room.json, true);
                     return;
                 }
 
@@ -179,11 +179,13 @@ namespace VRoom
                 if (newer == null || newer.walls == null || newer.walls.Count == 0) return;
                 newer.coachSeen = project.coachSeen;
                 newer.createdMs = project.createdMs;
+                if (_cur == index) StoreOpenProject();
+                KeepUpper(newer, project);
                 _projects[index] = newer;
                 if (_cur != index) return;   // not the open one: it is read from the file or the account next time
-                _cloudSkipPull = true;
+                _cloudSkipPull = _stayOnFloor = true;
                 try { OpenProject(index, false); }
-                finally { _cloudSkipPull = false; }
+                finally { _cloudSkipPull = _stayOnFloor = false; }
                 _error = false;
                 _message = message;
                 Version++;

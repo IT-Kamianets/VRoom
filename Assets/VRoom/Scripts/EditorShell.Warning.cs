@@ -48,7 +48,7 @@ namespace VRoom
             var group = _warnDialog.AddComponent<CanvasGroup>();
             group.alpha = 0f;
 
-            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-520f, -230f), new Vector2(520f, 230f));
+            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-520f, _b.InfraPendingFix != "" ? -268f : -230f), new Vector2(520f, _b.InfraPendingFix != "" ? 268f : 230f));
             Fill(card, new Color(0.95f, 0.93f, 1f), true);
 
             // the picture of the section, floating gently
@@ -120,8 +120,10 @@ namespace VRoom
             hintText.rectTransform.offsetMin = new Vector2(64f, 4f);
             hintText.rectTransform.offsetMax = new Vector2(-12f, -4f);
 
+            bool fix = _b.InfraPendingFix != "";
+            if (fix) Btn(body, _b.InfraPendingFix, 62f, purple, Color.white, () => _b.InfraFix(), 22f);
             var buttons = Row(body, 62f, 18f);
-            Btn(buttons, "ОК (ігнорувати)", 62f, purple, Color.white, () => _b.InfraKeep(), 22f);
+            Btn(buttons, fix ? "Залишити як є" : "ОК (ігнорувати)", 62f, fix ? Color.white : purple, fix ? navy : Color.white, () => _b.InfraKeep(), 22f);
             Btn(buttons, "Повернути як було", 62f, Color.white, navy, () => _b.InfraRevert(), 21f);
 
             // the cross = go back

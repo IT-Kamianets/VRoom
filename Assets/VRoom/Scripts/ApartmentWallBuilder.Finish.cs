@@ -315,6 +315,18 @@ namespace VRoom
             }
         }
 
+        // A convex piece of a floor or a ceiling with the pattern running on through it.
+        void FinishFan(MeshAcc mesh, Vector2[] bit, float y, Vector3 normal, Vector2 dir, int turn, float scale)
+        {
+            for (int k = 1; k + 1 < bit.Length; k++)
+            {
+                Vector2 a = bit[0], b = bit[k], c = bit[k + 1];
+                if (normal.y < 0f) Swap(ref b, ref c);   // seen from below
+                mesh.Quad(new Vector3(a.x, y, a.y), new Vector3(b.x, y, b.y), new Vector3(c.x, y, c.y), new Vector3(c.x, y, c.y), normal,
+                    FinishUv(a, dir, turn, scale), FinishUv(b, dir, turn, scale), FinishUv(c, dir, turn, scale), FinishUv(c, dir, turn, scale));
+            }
+        }
+
         Material FinishMaterial(FinishItem it)
         {
             if (_finishMaterials.TryGetValue(it.id, out var cached) && cached != null) return cached;
@@ -372,7 +384,7 @@ namespace VRoom
             if (_gState == null || _rooms.Count == 0 || !_closed) return;
             PrepareInfra();
             _finishRoot = new GameObject("Finishes");
-            _finishRoot.transform.SetParent(transform, false);
+            _finishRoot.transform.SetParent(FloorRoot, false);
             float top = 0f;
             foreach (var w in _walls) top = Mathf.Max(top, w.height);
             if (top < 1f) top = InnerHeight;
@@ -415,14 +427,25 @@ namespace VRoom
                     while (i1 + 1 < _gNx && CellRoom(i1 + 1, j) == room) i1++;
                     float x0 = _gLo.x + i * _gCell - e, x1 = _gLo.x + (i1 + 1) * _gCell + e;
                     float z0 = _gLo.y + j * _gCell - e, z1 = _gLo.y + (j + 1) * _gCell + e;
-                    if (floors[room] != null)
+                    bool hole = HoleTouches(x0, z0, x1, z1), cutFloor = hole && _floorIndex == 1, cutCeiling = hole && _floorIndex == 0;
+                    if (hole)
+                    {
+                        // the stairwell: the covering ends exactly at its edge
+                        foreach (var bit in CutHole(new[] { new Vector2(x0, z0), new Vector2(x0, z1), new Vector2(x1, z1), new Vector2(x1, z0) }))
+                        {
+                            if (floors[room] != null && cutFloor) FinishFan(floors[room], bit, 0.018f, Vector3.up, dirs[room], turns[room], floorItems[room].scale);
+                            if (ceilings[room] != null && cutCeiling) FinishFan(ceilings[room], bit, top - 0.018f, Vector3.down, dirs[room], turns[room], ceilItems[room] != null ? ceilItems[room].scale : 1f);
+                        }
+                    }
+
+                    if (floors[room] != null && !cutFloor)
                     {
                         float sc = floorItems[room].scale;
                         floors[room].Quad(new Vector3(x0, 0.018f, z0), new Vector3(x0, 0.018f, z1), new Vector3(x1, 0.018f, z1), new Vector3(x1, 0.018f, z0), Vector3.up,
                             FinishUv(new Vector2(x0, z0), dirs[room], turns[room], sc), FinishUv(new Vector2(x0, z1), dirs[room], turns[room], sc), FinishUv(new Vector2(x1, z1), dirs[room], turns[room], sc), FinishUv(new Vector2(x1, z0), dirs[room], turns[room], sc));
                     }
 
-                    if (ceilings[room] != null)
+                    if (ceilings[room] != null && !cutCeiling)
                     {
                         float sc = ceilItems[room] != null ? ceilItems[room].scale : 1f;
                         float y = top - 0.018f;

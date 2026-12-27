@@ -351,6 +351,7 @@ namespace VRoom
                 try
                 {
                     var items = await AssetraCatalog.LoadAsync();
+                    DoorCatalog.AddTo(items);
                     items.Sort((a, b) =>
                     {
                         int byCategory = string.Compare(a.Category, b.Category, StringComparison.CurrentCulture);
@@ -387,7 +388,8 @@ namespace VRoom
                 var label = string.IsNullOrEmpty(item.Category) ? item.Title : item.Title + "  <color=#A19CB8><size=75%>" + item.Category + "</size></color>";
                 Add(label, () =>
                 {
-                    _builder.VrPlace(item.Title, item.PlayUrl);
+                    if (DoorCatalog.IsDoor(item.Title)) _builder.UiPickDoor(DoorCatalog.StyleOf(item));
+                    else _builder.VrPlace(item.Title, item.PlayUrl);
                     ShowTools();
                 });
             }
@@ -401,8 +403,8 @@ namespace VRoom
         /// <summary>The tools for the carried or selected piece; called again whenever the builder's state changes.</summary>
         public void ShowTools()
         {
-            bool carrying = _builder.VrCarrying, selected = _builder.VrHasSelection, loading = _builder.VrLoading;
-            if (!carrying && !selected && !loading)
+            bool carrying = _builder.VrCarrying, selected = _builder.VrHasSelection, loading = _builder.VrLoading, door = _builder.DoorPicking;
+            if (!carrying && !selected && !loading && !door)
             {
                 if (ShowingTools) Hide();
                 return;
@@ -410,6 +412,15 @@ namespace VRoom
 
             if (!ShowingTools || !Visible) Show(true);
             ShowingTools = true;
+            if (door)
+            {
+                Page(_builder.DoorPickTitle, "Наведіть промінь на двері й натисніть курок або зведіть пальці, щоб поставити.");
+                if (!string.IsNullOrEmpty(_builder.VrMessage)) Line(_builder.VrMessage, 0.032f, _builder.VrMessageIsError ? Bad : Accent);
+                Add("На всі двері поверху", _builder.UiDoorEverywhere);
+                Add("Готово", () => { _builder.VrCancel(); Hide(); });
+                return;
+            }
+
             string hint = loading ? "Завантаження моделі…"
                 : carrying ? "Наведіть промінь на підлогу й натисніть курок або зведіть пальці, щоб поставити."
                 : "Натисніть на інші меблі, щоб вибрати їх, або на підлогу, щоб зняти вибір.";

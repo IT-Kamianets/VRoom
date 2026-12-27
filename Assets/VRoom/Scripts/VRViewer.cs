@@ -39,6 +39,7 @@ namespace VRoom
         Transform _rig, _head, _leftController, _rightController, _ray, _cursor, _target;
         ApartmentWallBuilder _builder;
         VrMenu _menu;
+        VrActs _acts;
         VrHands _hands;
         InputAction _move, _turn, _toggle, _menuButton, _catalogButton, _press, _leftTracked, _rightTracked, _aimPosition, _aimRotation;
         InputAction[] Actions => new[] { _move, _turn, _toggle, _menuButton, _catalogButton, _press, _leftTracked, _rightTracked, _aimPosition, _aimRotation };
@@ -54,6 +55,7 @@ namespace VRoom
             foreach (var old in FindObjectsByType<Camera>()) Destroy(old.gameObject);
 
             _rig = new GameObject("XR Rig").transform;
+            MirrorGlass.Body = _rig;   // the hands and the pointer are not seen in the mirrors
 
             // the head: the camera follows the headset
             var headObject = new GameObject("Head") { tag = "MainCamera" };
@@ -123,6 +125,8 @@ namespace VRoom
             _menu = new GameObject("VR Menu").AddComponent<VrMenu>();
             _menu.transform.SetParent(_rig, false);
             _menu.Init(_head, font, googleTvClientJson != null ? googleTvClientJson.text : null, _builder);
+            _acts = new GameObject("VR Furniture Buttons").AddComponent<VrActs>();
+            _acts.Init(_head, font, _builder);
             _menu.DemoChosen += () =>
             {
                 _builder.VrOpenDemo();
@@ -171,7 +175,7 @@ namespace VRoom
                             // is in the account, the press is tried again on the next round
                             var room = await ApartmentWallBuilder.LoadCloudRoomAsync(target.id);
                             if (this == null) return;
-                            if (room != null && !string.IsNullOrEmpty(room.json) && _builder.VrOpenProject(room.json))
+                            if (room != null && !string.IsNullOrEmpty(room.json) && _builder.VrOpenProject(room.json, target.id == _liveId))
                             {
                                 seen = target.at;
                                 bool same = target.id == _liveId;
@@ -193,7 +197,7 @@ namespace VRoom
                         if (room != null && !string.IsNullOrEmpty(room.json) && string.CompareOrdinal(room.savedAt ?? "", known ?? "") > 0 && !_builder.VrEditing)
                         {
                             _liveStamp = room.savedAt;
-                            _builder.VrOpenProject(room.json);   // rebuilt; the player keeps their place
+                            _builder.VrOpenProject(room.json, true);   // rebuilt; the player keeps their place
                         }
                     }
                 }
@@ -249,6 +253,7 @@ namespace VRoom
             bool floor = false;
             foreach (var s in systems) floor |= s.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);
             if (!floor) _rig.position = new Vector3(0f, 1.6f, 0f);
+            _rigY = _rig.position.y;
             LiveLoop();
         }
 
@@ -280,19 +285,27 @@ namespace VRoom
             else _gesture = Gesture.None;
 
             bool onMenu = _menu.Point(pointer, out float menuDistance);
-            float length = onMenu ? menuDistance : RayLength;
-            bool stepTarget = false;
+            bool onAct = _acts.Point(onMenu ? null : pointer, out float actDistance);
+            bool onPanel = onMenu || onAct;
+            float length = onMenu ? menuDistance : onAct ? actDistance : RayLength;
+            bool stepTarget = false, stairsTarget = false;
             Vector3 step = default;
 
             if (_builder.Ready)
             {
-                _builder.VrPoint(onMenu ? (Ray?)null : pointer);
-                if (!onMenu && pointer.HasValue && pointer.Value.direction.y < -0.05f && !_builder.VrCarrying)
+                _builder.VrPoint(onPanel ? (Ray?)null : pointer);
+                if (!onPanel && !_builder.Seated && pointer.HasValue && pointer.Value.direction.y < -0.05f && !_builder.VrCarrying)
                 {
                     // where a press on the floor would carry the player
                     var ray = pointer.Value;
                     float distance = -ray.origin.y / ray.direction.y;
-                    if (distance > 0f && distance < RayLength)
+                    if (_builder.VrStairsHit(ray, RayLength, out var onStairs))
+                    {
+                        step = onStairs;   // a press on the stairs leads to the other floor
+                        length = Vector3.Distance(ray.origin, onStairs);
+                        stairsTarget = true;
+                    }
+                    else if (distance > 0f && distance < RayLength)
                     {
                         step = ray.GetPoint(distance);
                         length = distance;
@@ -305,19 +318,24 @@ namespace VRoom
             if (press && pointer.HasValue)
             {
                 if (onMenu) _menu.Press();
-                else if (_builder.Ready && !_builder.VrPress(pointer.Value) && stepTarget) StepTo(step);
+                else if (onAct) _acts.Press();
+                else if (_builder.Ready && !_builder.VrPress(pointer.Value))
+                {
+                    if (stairsTarget) StepTo(_builder.VrTakeStairs());
+                    else if (stepTarget) StepTo(step);
+                }
             }
 
             SyncTools();
-            DrawRay(onMenu ? pointer : null, length, stepTarget && !onMenu ? step : (Vector3?)null);
-            if (_builder.Ready) Walk();
+            DrawRay(onPanel ? pointer : null, length, (stepTarget || stairsTarget) && !onPanel ? step : (Vector3?)null);
+            if (_builder.Ready && !Sit()) Walk();
         }
 
         // The panel shows the furniture tools while a piece is carried or selected, and follows their changes.
         void SyncTools()
         {
             if (!_builder.Ready) return;
-            bool carrying = _builder.VrCarrying, selected = _builder.VrHasSelection, loading = _builder.VrLoading;
+            bool carrying = _builder.VrCarrying, selected = _builder.VrHasSelection || _builder.DoorPicking, loading = _builder.VrLoading;
             bool changed = carrying != _toolsCarrying || selected != _toolsSelected || loading != _toolsLoading;
             bool refresh = _menu.ShowingTools && _builder.Version != _toolsVersion;   // a new message, a new angle
             if (!changed && !refresh) return;
@@ -426,8 +444,43 @@ namespace VRoom
         void StepTo(Vector3 point)
         {
             var head = _head.position;
-            _rig.position += new Vector3(point.x - head.x, 0f, point.z - head.z);
+            _rig.position = new Vector3(_rig.position.x + point.x - head.x, _rigY, _rig.position.z + point.z - head.z);
+            _builder.VrLeaveStairs();
+            _lastHead = _lastInside = new Vector2(point.x, point.z);
+            _hasInside = true;
         }
+
+        int _seat;                    // the seat that is taken (ApartmentWallBuilder.SeatNumber), 0 = on foot
+        Vector3 _seatFromPosition;    // where the rig was before
+        Quaternion _seatFromTurn;
+
+        // In a chair or on a bed: the room comes to the eyes of the player, who may sit or stand in the real one. The left stick gets up.
+        bool Sit()
+        {
+            if (_builder.Seated && _placed && _move.ReadValue<Vector2>().magnitude > 0.7f) _builder.StandUp();
+            if (!_builder.Seated || !_placed)
+            {
+                if (_seat == 0) return false;
+                _seat = 0;
+                if (!_placed) return false;   // another project: the player starts in its hall
+                _rig.SetPositionAndRotation(_seatFromPosition, _seatFromTurn);
+                _lastHead = new Vector2(_head.position.x, _head.position.z);
+                return false;
+            }
+
+            if (_seat != _builder.SeatNumber)
+            {
+                if (_seat == 0) { _seatFromPosition = _rig.position; _seatFromTurn = _rig.rotation; }
+                _seat = _builder.SeatNumber;
+                _rig.RotateAround(_head.position, Vector3.up, Mathf.DeltaAngle(_head.eulerAngles.y, _builder.SeatYaw));
+                _rig.position += _builder.SeatEye - _head.position;
+            }
+
+            return true;
+        }
+
+        float _rigY;          // the height of the rig when the player stands on a floor
+        Vector2 _lastHead;    // where the head was after the last step
 
         void Walk()
         {
@@ -436,7 +489,9 @@ namespace VRoom
                 // the first frame after the apartment is built: the head goes to the hall
                 var spawn = _builder.VrSpawn;
                 var local = _head.localPosition;
-                _rig.position = new Vector3(spawn.x - local.x, _rig.position.y, spawn.z - local.z);
+                _rig.position = new Vector3(spawn.x - local.x, _rigY, spawn.z - local.z);
+                _builder.VrLeaveStairs();
+                _lastHead = new Vector2(_head.position.x, _head.position.z);
                 _placed = true;
             }
 
@@ -456,9 +511,11 @@ namespace VRoom
             var delta = (forward * stick.y + right * stick.x) * (WalkSpeed * Time.deltaTime);
             var head = _head.position;
             var wanted = new Vector2(head.x + delta.x, head.z + delta.z);
-            var allowed = _builder.VrResolve(wanted);
-            if (!_builder.VrInside(allowed)) allowed = new Vector2(head.x, head.z);   // the outer contour is the edge of the world
-            _rig.position += new Vector3(allowed.x - head.x, 0f, allowed.y - head.z);
+            var walked = _builder.VrWalk(_lastHead, wanted);   // the stairs lift the player
+            var allowed = new Vector2(walked.x, walked.z);
+            if (!_builder.VrOnStairs && !_builder.VrInside(allowed)) allowed = new Vector2(head.x, head.z);   // the outer contour is the edge of the world
+            _rig.position = new Vector3(_rig.position.x + allowed.x - head.x, _rigY + walked.y, _rig.position.z + allowed.y - head.z);
+            _lastHead = allowed;
 
             // walking in the real room may carry the head out too: then the apartment slides back under it
             var now = new Vector2(_head.position.x, _head.position.z);

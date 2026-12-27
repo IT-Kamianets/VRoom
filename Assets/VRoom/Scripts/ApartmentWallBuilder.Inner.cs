@@ -207,7 +207,7 @@ namespace VRoom
             var mesh = solid.ToMesh("InteriorWalls");
 
             _innerObject = new GameObject("InteriorWalls", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider));
-            _innerObject.transform.SetParent(transform, false);
+            _innerObject.transform.SetParent(FloorRoot, false);
             _innerObject.GetComponent<MeshFilter>().sharedMesh = mesh;
             _innerObject.GetComponent<MeshCollider>().sharedMesh = mesh;
             var material = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));

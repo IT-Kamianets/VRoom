@@ -79,6 +79,9 @@ namespace VRoom
                 if (hangs && string.IsNullOrWhiteSpace(near)) near = "біля стіни";   // a mirror or a wall cabinet has no place in the middle of a room
                 var note = instead == null ? "" : " («" + instead + "» у каталозі немає, тому поставлено найближче.)";
 
+                var otherFloor = RemoteFloor(ref room, false);
+                if (otherFloor != null) { RemoteStatus = "error: " + otherFloor; return; }
+
                 // Where it goes is decided before the model is loaded, so a wrong room name costs nothing.
                 int roomIndex = -1;
                 string where = "";
@@ -195,7 +198,7 @@ namespace VRoom
                 }
 
                 PushUndo();
-                _furniture.Add(piece);
+                AddPiece(piece);
                 Save();
                 _error = false;
                 _message = "«" + item.Title + "» поставлено командою з чату.";
@@ -237,6 +240,8 @@ namespace VRoom
             {
                 if (!Ready || _walls.Count == 0) { RemoteStatus = "error: Спочатку відкрийте проект і побудуйте стіни квартири."; return; }
                 if (_loadingModel || _carry != null) { RemoteStatus = "error: VRoom зараз займається іншими меблями."; return; }
+                var otherFloor = RemoteFloorsOfMove(query, ref from, ref room);
+                if (otherFloor != null) { RemoteStatus = "error: " + otherFloor; return; }
                 PrepareInfra();
 
                 int fromIndex = -1, toIndex = -1;
@@ -282,8 +287,16 @@ namespace VRoom
                 var oldRotation = chosen.transform.rotation;
                 bool placed = false;
                 string reason = "";
-                float extraTurn = hasTurn ? turn : 0f;
                 bool turnOnly = hasTurn && string.IsNullOrWhiteSpace(room) && string.IsNullOrWhiteSpace(near);
+                bool onWall = oldPosition.y > 0.05f || (hangs && !turnOnly);   // it hangs there already, or will after the move
+                if (turnOnly && onWall)
+                {
+                    // its back is always to the wall, so there is nothing to turn
+                    RemoteStatus = "error: «" + _info[chosen].Title + "» висить на стіні й завжди дивиться від неї в кімнату, тому повернути не можна. Нічого не змінено. Скажіть це користувачу; можна лише перевісити на іншу стіну.";
+                    return;
+                }
+
+                float extraTurn = hasTurn && !onWall ? turn : 0f;
                 if (turnOnly)
                 {
                     // Only a turn was asked: the piece stays where it stands (a little aside when the new side does not fit).
@@ -315,7 +328,7 @@ namespace VRoom
                 }
 
                 if (RemoteHas(Fold(near), "центр", "середин", "посередин", "middle", "center") && RemoteHas(Fold(near), "стин", "стен", "wall", "вікн", "викн", "окн", "window")) RemoteCenterAlongWall(chosen);
-                if ((oldPosition.y > 0.05f || hangs) && chosen.transform.position.y < 0.05f
+                if (onWall && chosen.transform.position.y < 0.05f
                     && !RemoteHang(chosen, new Vector2(chosen.transform.position.x, chosen.transform.position.z), null, toIndex))
                 {
                     // what hangs on a wall hangs on the new one too
@@ -351,7 +364,8 @@ namespace VRoom
                     RemoteStatus = "ok: «" + _info[chosen].Title + "» повернуто на " + turn.ToString("0", CultureInfo.InvariantCulture) + "°"
                         + (aside < 0.1f ? " на місці." : ". На старому місці після повороту не вміщається, тому зсунуто на " + aside.ToString("0.0", CultureInfo.InvariantCulture) + " м у " + place + ".");
                 else
-                    RemoteStatus = "ok: «" + _info[chosen].Title + "» переміщено в " + place + (where.Length > 0 ? ", " + where : "") + ".";
+                    RemoteStatus = "ok: «" + _info[chosen].Title + "» переміщено в " + place + (where.Length > 0 ? ", " + where : "") + "."
+                        + (hasTurn && onWall ? " Повороту не було: на стіні предмет завжди дивиться від неї в кімнату." : "");
                 Version++;
             }
             catch (Exception exception)
@@ -423,6 +437,9 @@ namespace VRoom
         public void RemoteRemoveIn(string query, string room, bool all)
         {
             query = RemoteCleanQuery(query);
+            var otherFloor = RemoteFloor(ref room, false);
+            if (otherFloor != null) { RemoteStatus = "error: " + otherFloor; return; }
+            if (string.IsNullOrWhiteSpace(room) && !RemoteFloorNamed && !(all && RemoteMeansEverything(query))) RemoteGoToPiece(query);
             int roomIndex = -1;
             // "з квартири", "з усього дому", "*": the whole apartment is no room at all.
             if (RemoteWholeApartment(room)) room = "";
@@ -461,6 +478,7 @@ namespace VRoom
             {
                 if (removed > 1) _message = "Видалено меблів: " + removed + ".";
                 RemoteStatus = removed == 1 ? "ok: " + titles[0] + " видалено." : "ok: Видалено " + removed + " шт.: " + string.Join(", ", titles) + ".";
+                if (_hasUpper && everything && roomIndex < 0) RemoteStatus += " Це був " + (_floorIndex + 1) + " поверх; на іншому меблів: " + _other.set.pieces.Count + ".";
                 return;
             }
 
@@ -476,6 +494,9 @@ namespace VRoom
         {
             query = RemoteCleanQuery(query);
             _remoteCornerMode = false;
+            var otherFloor = RemoteFloor(ref room, false);
+            if (otherFloor != null) { RemoteStatus = "error: " + otherFloor; return; }
+            if (string.IsNullOrWhiteSpace(room) && !RemoteFloorNamed && !RemoteMeansEverything(query)) RemoteGoToPiece(query);
             int roomIndex = -1;
             if (RemoteWholeApartment(room)) room = "";
             if (!string.IsNullOrWhiteSpace(room))
@@ -668,8 +689,121 @@ namespace VRoom
         public string RemoteDescribe()
         {
             if (!Ready) return "Проект не відкрито.";
+            if (!_hasUpper) return "Проект «" + ProjectName + "»: " + RemoteDescribeFloor();
+            string first = "", second = "";
+            OnFloor(0, () => first = RemoteDescribeFloor());
+            OnFloor(1, () => second = RemoteDescribeFloor());
+            return "Проект «" + ProjectName + "», 2 поверхи, відкрито " + (_floorIndex + 1) + " поверх. Щоб працювати на певному поверсі, додай до назви кімнати «1 поверх» або «2 поверх».\n1 ПОВЕРХ: " + first + "\n2 ПОВЕРХ: " + second;
+        }
+
+        // ---- the two floors in the words of the agent
+
+        static readonly Regex SecondWords = new Regex(@"(\b(на|у|в|з|із|зі|до|on|of|from|the)\s+)*(\b(друг|втор)\w*\s+(повер[хс]|этаж)\w*|\b2\s*-?\s*\w{0,3}\s*(повер[хс]|этаж)\w*|\b(повер[хс]|этаж|floor)\w*\s*(№\s*)?2\b|\bнагор\w*|\bнаверх\w*|\b(second|2nd|upper)\s+floor\b|\bupstairs\b)", RegexOptions.IgnoreCase);
+        static readonly Regex FirstWords = new Regex(@"(\b(на|у|в|з|із|зі|до|on|of|from|the)\s+)*(\b(перш|перв)\w*\s+(повер[хс]|этаж)\w*|\b1\s*-?\s*\w{0,3}\s*(повер[хс]|этаж)\w*|\b(повер[хс]|этаж|floor)\w*\s*(№\s*)?1\b|\bвниз\w*|\bзнизу\b|\b(first|1st|ground)\s+floor\b|\bdownstairs\b)", RegexOptions.IgnoreCase);
+
+        int _heardFloor = -1;
+
+        /// <summary>
+        /// What the person wrote in the chat. The model of the agent often passes the room on and drops the floor ("спальня" for "спальню
+        /// на 2 поверсі"), so the floor is taken from the person's own words until their next message. Two floors in one message name none.
+        /// </summary>
+        public void RemoteHear(string text)
+        {
+            text = text ?? "";
+            bool second = SecondWords.IsMatch(text), first = FirstWords.IsMatch(text);
+            _heardFloor = second == first ? -1 : second ? 1 : 0;
+        }
+
+        /// <summary>The last command named the floor itself ("2 поверх").</summary>
+        bool RemoteFloorNamed { get; set; }
+
+        // The floor the words name (0 or 1, -1 = none); they are taken out of the text and the name of the room stays.
+        static int FloorWords(ref string room)
+        {
+            if (string.IsNullOrWhiteSpace(room)) return -1;
+            int floor = SecondWords.IsMatch(room) ? 1 : FirstWords.IsMatch(room) ? 0 : -1;
+            if (floor >= 0) room = (floor == 1 ? SecondWords : FirstWords).Replace(room, " ").Trim(' ', ',', '.', ';', ':', '(', ')', '-', '–', '—');
+            return floor;
+        }
+
+        // Opens the floor a command is about: the one it names, or the only one that has such a room. Gives what is wrong, or null.
+        string RemoteFloor(ref string room, bool lookOnly)
+        {
+            int floor = FloorWords(ref room);
+            if (floor < 0) floor = _heardFloor;
+            RemoteFloorNamed = floor >= 0;
+            if (floor == 1 && !_hasUpper) return "2 поверху в цьому проекті немає. Його додає кнопка «+ 2 поверх» угорі: спершу треба вибрати місце для сходів.";
+            if (!_hasUpper) return null;
+            if (floor < 0 && !string.IsNullOrWhiteSpace(room) && !RemoteWholeApartment(room) && RoomIndexOn(_floorIndex, room) < 0 && RoomIndexOn(1 - _floorIndex, room) >= 0) floor = 1 - _floorIndex;
+            if (!lookOnly && floor >= 0) RemoteOpenFloor(floor);
+            return null;
+        }
+
+        int RoomIndexOn(int floor, string room)
+        {
+            int index = -1;
+            OnFloor(floor, () => { PrepareInfra(); if (_gState != null && _rooms.Count > 0) index = FindRoomIndex(room); });
+            return index;
+        }
+
+        void RemoteOpenFloor(int floor)
+        {
+            if (floor == _floorIndex) return;
+            StairsCancel();
+            bool walking = _camMode == CamMode.Walk && !_plan2D && _walker != null;
+            SwitchFloor();
+            if (walking) SetMode(CamMode.Walk);
+            else if (_plan2D && _walls.Count > 0) FramePlan(Points());
+        }
+
+        bool HasPieceLike(string query) => _furniture.Exists(p => p != null && _info.TryGetValue(p, out var info) && (NamesExactly(info.Title, query) || TitleFits(info.Title, query)));
+
+        // A piece named without a place is looked for on the open floor first, then on the other one.
+        void RemoteGoToPiece(string query)
+        {
+            if (!_hasUpper || HasPieceLike(query)) return;
+            bool there = false;
+            OnOtherFloor(() => there = HasPieceLike(query));
+            if (there) RemoteOpenFloor(1 - _floorIndex);
+        }
+
+        string RemoteFloorsOfMove(string query, ref string from, ref string room)
+        {
+            string source = from, target = room;
+            int a = FloorWords(ref source), b = FloorWords(ref target);
+            if (a < 0 && b < 0) a = b = _heardFloor;
+            if (!_hasUpper)
+            {
+                from = source;
+                room = target;
+                return a == 1 || b == 1 ? "2 поверху в цьому проекті немає. Його додає кнопка «+ 2 поверх» угорі: спершу треба вибрати місце для сходів." : null;
+            }
+
+            int Where(string name) => string.IsNullOrWhiteSpace(name) ? -1 : RoomIndexOn(_floorIndex, name) >= 0 ? _floorIndex : RoomIndexOn(1 - _floorIndex, name) >= 0 ? 1 - _floorIndex : -1;
+            if (a < 0) a = Where(source);
+            if (b < 0) b = Where(target);
+            if (a < 0)
+            {
+                // no room to take it from: the floor it goes to first, else the one it stands on
+                int look = b >= 0 ? b : _floorIndex;
+                bool here = false, there = false;
+                OnFloor(look, () => here = HasPieceLike(query));
+                OnFloor(1 - look, () => there = HasPieceLike(query));
+                a = here ? look : there ? 1 - look : look;
+            }
+
+            if (b < 0) b = a;
+            if (a != b) return "З поверху на поверх меблі не переносяться однією командою: постав «" + query.Trim() + "» на " + (b + 1) + " поверсі, а потім прибери на " + (a + 1) + " поверсі.";
+            from = source;
+            room = target;
+            RemoteOpenFloor(a);
+            return null;
+        }
+
+        string RemoteDescribeFloor()
+        {
             var text = new StringBuilder();
-            text.Append("Проект «").Append(ProjectName).Append("»: стін ").Append(_walls.Count).Append(", меблів ").Append(_furniture.Count).Append('.');
+            text.Append("стін ").Append(_walls.Count).Append(", меблів ").Append(_furniture.Count).Append('.');
             PrepareInfra();
             if (_gState != null && _rooms.Count > 0)
             {
@@ -686,7 +820,7 @@ namespace VRoom
             foreach (var piece in _furniture)
             {
                 if (piece == null || !_info.TryGetValue(piece, out var info)) continue;
-                var p = piece.transform.position;
+                var p = piece.transform.localPosition;
                 text.Append('\n').Append(info.Title).Append(": x ").Append(p.x.ToString("0.00", CultureInfo.InvariantCulture))
                     .Append(", z ").Append(p.z.ToString("0.00", CultureInfo.InvariantCulture))
                     .Append(", кут ").Append(Mathf.Repeat(piece.transform.eulerAngles.y, 360f).ToString("0", CultureInfo.InvariantCulture));

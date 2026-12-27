@@ -779,6 +779,7 @@ namespace VRoom
         void ChatSend(string text)
         {
             if (_chatBusy || string.IsNullOrWhiteSpace(text) || !_b.Ready) return;
+            _b.RemoteHear(text);
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var question = new ChatMsg { user = true, text = text, id = "v" + Guid.NewGuid().ToString("N").Substring(0, 12), createdAt = now };
             var reply = new ChatMsg { id = "v" + Guid.NewGuid().ToString("N").Substring(0, 12), createdAt = now + 1 };

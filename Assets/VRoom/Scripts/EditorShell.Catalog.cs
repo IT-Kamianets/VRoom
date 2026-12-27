@@ -13,7 +13,7 @@ namespace VRoom
         // the kinds in the order of the list; a kind is shown only when the catalog has something of it
         static readonly string[] CatalogKinds =
         {
-            "Ліжка", "Дивани", "Крісла", "Стільці", "Столи", "Шафи та тумби", "Кухня й техніка", "Ванна й санвузол", "Освітлення", "Декор", "Інше"
+            "Ліжка", "Дивани", "Крісла", "Стільці", "Столи", "Шафи та тумби", "Кухня й техніка", "Ванна й санвузол", DoorCatalog.Kind, "Освітлення", "Декор", "Інше"
         };
 
         // Assetra gives one wide category ("interior") to all of them, so the kind is read from the name of the model.
@@ -34,6 +34,7 @@ namespace VRoom
 
         static string KindOf(string title)
         {
+            if (DoorCatalog.IsDoor(title)) return DoorCatalog.Kind;
             string t = (title ?? "").ToLowerInvariant();
             foreach (var line in KindWords)
             {
@@ -46,6 +47,24 @@ namespace VRoom
         string _catalogKind = "";
         bool _catalogKindsOpen;
         RectTransform _catalogKinds;
+
+        // The page is built anew after every click: the list stays where it was scrolled to, unless it shows something else now.
+        float _catalogPlace;
+        string _catalogPlaceOf = "";
+
+        void KeepCatalogPlace()
+        {
+            string shown = _catalogKind + "/" + _catalogSearch;
+            _catalogPlace = _catalogGrid != null && shown == _catalogPlaceOf ? _catalogGrid.anchoredPosition.y : 0f;
+            _catalogPlaceOf = shown;
+        }
+
+        void BackToCatalogPlace()
+        {
+            if (_catalogPlace <= 0f) return;
+            Canvas.ForceUpdateCanvases();   // the cards get their places first
+            _catalogGrid.anchoredPosition = new Vector2(_catalogGrid.anchoredPosition.x, _catalogPlace);
+        }
 
         // ---------------------------------------------------------------- the drop-down of kinds
 

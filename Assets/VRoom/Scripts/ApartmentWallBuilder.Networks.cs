@@ -52,8 +52,8 @@ namespace VRoom
             m.SetColor("_EmissionColor", color * (light ? 0.35f : 0.9f));
         }
 
-        readonly GameObject[] _networkGroups = new GameObject[5];
-        readonly Material[] _networkMaterials = new Material[5];
+        GameObject[] _networkGroups = new GameObject[5];
+        Material[] _networkMaterials = new Material[5];
         GameObject _networksRoot;
 
         void DestroyNetworks()
@@ -107,7 +107,7 @@ namespace VRoom
         void CreateNetworkRoot()
         {
             _networksRoot = new GameObject("Networks");
-            _networksRoot.transform.SetParent(transform, false);
+            _networksRoot.transform.SetParent(FloorRoot, false);
             // the shader of the walls: it is always inside the installed game (an Unlit shader found by name is left out of builds)
             var shader = _wall != null && _wall.GetComponent<MeshRenderer>().sharedMaterial != null ? _wall.GetComponent<MeshRenderer>().sharedMaterial.shader : Shader.Find("Universal Render Pipeline/Lit");
             for (int i = 0; i < _networkGroups.Length; i++)
@@ -212,8 +212,8 @@ namespace VRoom
             return m;
         }
 
-        readonly List<Renderer> _hotRenderers = new List<Renderer>();
-        readonly List<Renderer> _runRenderers = new List<Renderer>();
+        List<Renderer> _hotRenderers = new List<Renderer>();
+        List<Renderer> _runRenderers = new List<Renderer>();
         bool _wallPoints;
 
         bool _wallEdit;

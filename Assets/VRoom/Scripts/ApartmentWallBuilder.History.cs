@@ -28,12 +28,26 @@ namespace VRoom
             public int finTurn;
             public List<RoomFinish> finRooms;
             public List<WallFinish> finWalls;
+            public Stairs stairs;           // first floor only: the way up, null when there is no second floor
+            public Snapshot upper;          // first floor only: the second floor as it was, to bring it back when it was removed
         }
 
-        readonly List<Snapshot> _undo = new List<Snapshot>();
-        readonly List<Snapshot> _redo = new List<Snapshot>();
+        List<Snapshot> _undo = new List<Snapshot>();
+        List<Snapshot> _redo = new List<Snapshot>();
 
         Snapshot Take()
+        {
+            var s = TakeFloor();
+            if (_floorIndex == 0 && _hasUpper)
+            {
+                s.stairs = _stairs.Copy();
+                OnOtherFloor(() => s.upper = TakeFloor());
+            }
+
+            return s;
+        }
+
+        Snapshot TakeFloor()
         {
             return new Snapshot { walls = new List<Wall>(_walls), closed = _closed, origin = _origin, h0 = _h0, inner = new List<Inner>(_inner), rooms = new List<RoomLabel>(_roomLabels), furniture = WholeFurniture(), infra = _infra.ConvertAll(InfClone), infraMode = _infraMode, infraManual = _infraManual, infraSig = _infraSig,
                 finFloor = _finFloor, finWall = _finWall, finCeiling = _finCeiling, finTurn = _finTurn, finRooms = _finRooms.ConvertAll(CloneFinish), finWalls = _finWalls.ConvertAll(CloneFinish) };
@@ -71,6 +85,18 @@ namespace VRoom
 
         void Restore(Snapshot s)
         {
+            StairsCancel();
+            RestoreFloor(s);
+            if (_floorIndex != 0) return;   // the stairs belong to the first floor and go with its history
+            bool had = _hasUpper;
+            if (s.stairs == null) { if (had) DropUpper(); return; }
+            _stairs = s.stairs.Copy();
+            _hasUpper = true;
+            if (!had && s.upper != null) { OnOtherFloor(() => RestoreFloor(s.upper)); _other.holeSig = "-"; }   // the removed floor comes back; one that stands now keeps what was done on it since
+        }
+
+        void RestoreFloor(Snapshot s)
+        {
             _walls = new List<Wall>(s.walls);
             _closed = s.closed;
             _origin = s.origin;
@@ -100,7 +126,7 @@ namespace VRoom
             if (s.furniture != null && !SameFurniture(s.furniture, WholeFurniture()))
             {
                 ClearFurniture();
-                if (_cur >= 0 && _cur < _projects.Count) _projects[_cur].furniture = new List<Piece>(s.furniture);   // what Save() keeps until the pieces are on the scene
+                if (_cur >= 0 && _cur < _projects.Count) SavedLevel.furniture = new List<Piece>(s.furniture);   // what Save() keeps until the pieces are on the scene
                 RestoreFurniture(s.furniture);
             }
         }

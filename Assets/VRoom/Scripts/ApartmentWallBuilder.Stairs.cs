@@ -1020,63 +1020,57 @@ namespace VRoom
             _ghostObject = MeshObject("Stairs on the cursor", FloorRoot, mesh, _ghostMaterial);
         }
 
-        void StairsGUI()
-        {
-            var cam = Camera.main;
-            var e = Event.current;
-            if (cam == null || !Ready) return;
-            float s = Screen.height / 900f;
-            bool overUi = OverUi(e.mousePosition, s);
-            if (_stairsGhost == null)
-            {
-                // a click on the stairs opens their window
-                if (!_hasUpper || !_wallPoints || LayerView != 0 || ActiveTool != 0 || _carry != null || overUi || e.type != EventType.MouseDown || e.button != 0) return;
-                if (!_plan2D && _camMode == CamMode.Walk) return;
-                var ray = cam.ScreenPointToRay(new Vector3(e.mousePosition.x, Screen.height - e.mousePosition.y, 0f));
-                if (!StairsHit(ray, 200f, out var at) || PickFurniture(ray) != null || IsHiddenByWall(ray, Vector3.Distance(ray.origin, at))) return;
-                SelectFurniture(null);
-                _stairsCard = true;
-                Version++;
-                e.Use();
-                return;
-            }
+        // May a click open the window of the stairs now?
+        bool StairsCanOpen => _hasUpper && _wallPoints && LayerView == 0 && ActiveTool == 0 && _carry == null && _doorPick == null && _stairsGhost == null && (_plan2D || _camMode != CamMode.Walk);
 
-            if (e.type == EventType.Repaint && overUi && StairsAsk == "" && _stairsRest != null && (_stairsGhost.x != _stairsRest.x || _stairsGhost.z != _stairsRest.z))
+        // Is it the stairs that the mouse points at, with no furniture and no wall before them?
+        bool StairsUnder(Camera cam, Vector2 mouse)
+        {
+            var ray = GuiRay(cam, mouse);
+            return StairsHit(ray, 200f, out var at) && PickFurniture(ray) == null && !IsHiddenByWall(ray, Vector3.Distance(ray.origin, at));
+        }
+
+        void OpenStairsCard()
+        {
+            SelectFurniture(null);
+            _stairsCard = true;
+            Version++;
+        }
+
+        // The stairs are on the cursor: they follow the mouse, R turns them, a click puts them, Escape gives up.
+        void StairsTool(Camera cam, bool overUi)
+        {
+            if (StairsAsk == "" && overUi && _stairsRest != null && (_stairsGhost.x != _stairsRest.x || _stairsGhost.z != _stairsRest.z))
             {
                 _stairsGhost = _stairsRest.Copy();
                 GhostCheck();
             }
+            else if (StairsAsk == "" && !overUi) StairsFollow(GuiRay(cam, _toolMouse));
 
-            if ((e.type == EventType.Repaint || e.type == EventType.MouseDown) && !overUi && StairsAsk == "")   // a click counts where it was made, not where the last picture had the cursor
-            {
-                var ray = cam.ScreenPointToRay(new Vector3(e.mousePosition.x, Screen.height - e.mousePosition.y, 0f));
-                if (ray.direction.y < -1e-4f)
-                {
-                    var hit = ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
-                    var p = SnapPoint(new Vector2(hit.x, hit.z));
-                    var next = _stairsGhost.Copy();
+            if (_toolCancel) _pending = () => { StairsCancel(); _error = false; _message = _hasUpper ? "Сходи лишилися на місці." : "2 поверх не додано."; };
+            else if (_toolTurn) UiStairsTurn();
+            else if (_toolPut && !overUi && StairsAsk == "") _pending = UiStairsPut;
+        }
 
-                    // the cursor may leave the apartment, the stairs do not
-                    var pts = Points();
-                    Vector2 lo = pts[0], hi = pts[0];
-                    foreach (var q in pts) { lo = Vector2.Min(lo, q); hi = Vector2.Max(hi, q); }
-                    var size = PlanStairs(next, FloorHeight);
-                    var room = new Vector2(Mathf.Abs(size.right.x) * size.half.x + Mathf.Abs(size.forward.x) * size.half.y, Mathf.Abs(size.right.y) * size.half.x + Mathf.Abs(size.forward.y) * size.half.y);
-                    room = Vector2.Min(room, (hi - lo) * 0.5f);
-                    p = Vector2.Min(Vector2.Max(p, lo + room), hi - room);
-                    next.x = p.x;
-                    next.z = p.y;
-                    if (!e.alt) SnapStairs(next);
-                    if (next.x != _stairsGhost.x || next.z != _stairsGhost.z) { _stairsGhost = next; GhostCheck(); }
-                }
-            }
+        void StairsFollow(Ray ray)
+        {
+            if (ray.direction.y >= -1e-4f) return;
+            var hit = ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
+            var p = SnapPoint(new Vector2(hit.x, hit.z));
+            var next = _stairsGhost.Copy();
 
-            if (e.type == EventType.KeyDown && (TypingInField == null || !TypingInField()))
-            {
-                if (e.keyCode == KeyCode.Escape) { _pending = () => { StairsCancel(); _error = false; _message = _hasUpper ? "Сходи лишилися на місці." : "2 поверх не додано."; }; e.Use(); }
-                else if (e.keyCode == KeyCode.R) { UiStairsTurn(); e.Use(); }
-            }
-            else if (e.type == EventType.MouseDown && e.button == 0 && !overUi && StairsAsk == "") { _pending = UiStairsPut; e.Use(); }
+            // the cursor may leave the apartment, the stairs do not
+            var pts = Points();
+            Vector2 lo = pts[0], hi = pts[0];
+            foreach (var q in pts) { lo = Vector2.Min(lo, q); hi = Vector2.Max(hi, q); }
+            var size = PlanStairs(next, FloorHeight);
+            var room = new Vector2(Mathf.Abs(size.right.x) * size.half.x + Mathf.Abs(size.forward.x) * size.half.y, Mathf.Abs(size.right.y) * size.half.x + Mathf.Abs(size.forward.y) * size.half.y);
+            room = Vector2.Min(room, (hi - lo) * 0.5f);
+            p = Vector2.Min(Vector2.Max(p, lo + room), hi - room);
+            next.x = p.x;
+            next.z = p.y;
+            if (!_toolFree) SnapStairs(next);
+            if (next.x != _stairsGhost.x || next.z != _stairsGhost.z) { _stairsGhost = next; GhostCheck(); }
         }
 
         // ---------------------------------------------------------------- on the plan

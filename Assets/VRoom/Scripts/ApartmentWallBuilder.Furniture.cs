@@ -61,6 +61,7 @@ namespace VRoom
         {
             foreach (var import in _imports) import.Dispose();
             _imports.Clear();
+            EndToolInput();
             _doorModels?.Dispose();
             DestroyCuts();
         }
@@ -370,6 +371,7 @@ namespace VRoom
             var copy = Instantiate(source);
             copy.name = source.name;
             copy.transform.SetParent(transform, true);
+            MirrorGlass.Renew(copy);
             var old = _info[source];
             var frame = copy.transform.Find("SelectionFrame");
             if (frame != null) Destroy(frame.gameObject);
@@ -854,7 +856,7 @@ namespace VRoom
 
         void PlacementGUI()
         {
-            if (_furniture.Count == 0 && _carry == null && _doorPick == null) return;
+            if (_doorPick != null || (_furniture.Count == 0 && _carry == null)) return;   // while a door is being hung the furniture waits
             var cam = Camera.main;
             if (cam == null) return;
             var e = Event.current;
@@ -864,7 +866,6 @@ namespace VRoom
             bool canPick = ActiveTool == 0 && _editKind == 0 && _roomEdit < 0 && (_plan2D || _camMode != CamMode.Walk);
 
             var ray = cam.ScreenPointToRay(new Vector3(e.mousePosition.x, Screen.height - e.mousePosition.y, 0f));
-            if (DoorPickGUI(cam, e, s, overUi, typing, ray)) return;
 
             // Ctrl is followed by its own key events: a repaint does not always tell the modifiers
             if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.LeftControl || e.keyCode == KeyCode.RightControl)) _ctrlHeld = true;

@@ -347,7 +347,7 @@ namespace VRoom
             InitStyles();
             if (HideGuiOverlay) return;   // a dialog of the editor screen is open: nothing may be drawn over it
             NoteWorkPoint();          // where the mouse worked last: the right button turns the 3D view around it
-            StairsGUI();              // the stairs on the cursor while their place is being chosen
+            KeepToolEvents();         // what the stairs or the door on the cursor take does not reach the tools below
             PlacementGUI();           // a piece of furniture carried by the mouse
             if (Event.current.type != EventType.Repaint) InfraGUI();   // clicks and drags on the pieces of the networks
             if (_plan2D) PlanGUI();   // grid, sizes and corner handles of the 2D plan, drawn in screen pixels
@@ -591,6 +591,7 @@ namespace VRoom
         {
             CreateBackdrop();
             if (VrMode) return;   // VRViewer picks what to build: the demo apartment or a project from the cloud
+            BeginToolInput();
             Load();
         }
 
@@ -653,10 +654,10 @@ namespace VRoom
             InfraSync();
             if (_floorsStale && !Dragging) FloorsRebuilt();
             if (_page == Page.Editor && (_cur < 0 || _cur >= _projects.Count)) { _cur = -1; _page = Page.Projects; } // never stay on the editor without a project
-            if (_pending == null) return;
             var action = _pending;
             _pending = null;
-            action();
+            action?.Invoke();
+            UpdateTools();   // after the queued action: what a click queues now runs in the next frame
         }
 
         void ShowProjects() { Save(); _page = Page.Projects; _confirmDelete = -1; _message = ""; }

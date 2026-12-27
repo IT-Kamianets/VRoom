@@ -172,33 +172,18 @@ namespace VRoom
             Version++;
         }
 
-        // The mouse while a door is being hung. True when nothing else may use this event.
-        bool DoorPickGUI(Camera cam, Event e, float s, bool overUi, bool typing, Ray ray)
-        {
-            if (_doorPick == null) return false;
-            if (e.type == EventType.Repaint)
-            {
-                _hoverFurniture = null;
-                RefreshFrames();
-                TryDoor(overUi ? null : _plan2D ? DoorOnPlan(cam, e.mousePosition, s) : DoorAtRay(ray, true));
-            }
-            else if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape && !typing)
-            {
-                UiEndDoorPick();
-                e.Use();
-            }
-            else if (e.type == EventType.MouseDown && !overUi)
-            {
-                if (e.button == 1 && _plan2D) { UiEndDoorPick(); e.Use(); }
-                else if (e.button == 0)
-                {
-                    var d = _plan2D ? DoorOnPlan(cam, e.mousePosition, s) : DoorAtRay(ray, true);
-                    if (d != null) { HangDoor(d); e.Use(); }
-                    else if (_plan2D) e.Use();   // in 3D a drag past the doors moves the view
-                }
-            }
+        // The doorway under the mouse (GUI pixels), on the plan or in the room.
+        DoorObj DoorUnder(Camera cam, Vector2 mouse, float s) => _plan2D ? DoorOnPlan(cam, mouse, s) : DoorAtRay(GuiRay(cam, mouse), true);
 
-            return true;
+        // A door is being hung: the doorway under the mouse shows it, a click keeps it.
+        void DoorTool(Camera cam, float s, bool overUi)
+        {
+            _hoverFurniture = null;
+            RefreshFrames();
+            var d = overUi ? null : DoorUnder(cam, _toolMouse, s);
+            TryDoor(d);
+            if (_toolCancel || (_toolLeave && _plan2D && !overUi)) _pending = UiEndDoorPick;
+            else if (_toolPut && d != null) HangDoor(d);
         }
 
         // The door on the 2D plan near the mouse: its opening or its leaf.

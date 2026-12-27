@@ -57,15 +57,38 @@ namespace VRoom
             var go = new GameObject("Mirror Glass", typeof(MeshFilter), typeof(MeshRenderer));
             go.transform.SetParent(piece.transform, false);
             go.GetComponent<MeshFilter>().sharedMesh = glass;
-            var mirror = go.AddComponent<MirrorGlass>();
-            mirror._centre = glass.bounds.center;
-            mirror._half = glass.bounds.extents;
-            mirror._material = new Material(shader);
-            mirror._renderer = go.GetComponent<MeshRenderer>();
-            mirror._renderer.sharedMaterial = mirror._material;
-            mirror._renderer.shadowCastingMode = ShadowCastingMode.Off;
-            mirror._renderer.receiveShadows = false;
+            go.AddComponent<MirrorGlass>().Begin(glass, shader);
             return true;
+        }
+
+        /// <summary>
+        /// Call this for a copy of a piece (Instantiate): a copied glass knows neither its size nor its surface, shares the material of
+        /// the first mirror and brings along copies of its cameras. It gets everything of its own.
+        /// </summary>
+        public static void Renew(GameObject copy)
+        {
+            foreach (var mirror in copy.GetComponentsInChildren<MirrorGlass>(true))
+            {
+                foreach (var camera in mirror.GetComponentsInChildren<Camera>(true))
+                {
+                    camera.enabled = false;
+                    camera.targetTexture = null;   // it is the picture of the first mirror
+                    Destroy(camera.gameObject);
+                }
+
+                mirror.Begin(mirror.GetComponent<MeshFilter>().sharedMesh, mirror.GetComponent<MeshRenderer>().sharedMaterial.shader);
+            }
+        }
+
+        void Begin(Mesh glass, Shader shader)
+        {
+            _centre = glass.bounds.center;
+            _half = glass.bounds.extents;
+            _material = new Material(shader);
+            _renderer = GetComponent<MeshRenderer>();
+            _renderer.sharedMaterial = _material;
+            _renderer.shadowCastingMode = ShadowCastingMode.Off;
+            _renderer.receiveShadows = false;
         }
 
         static Mesh FindGlass(GameObject piece)

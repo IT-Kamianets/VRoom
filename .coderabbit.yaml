@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Files made by Unity and 3D models are not reviewed: they only use up the limit of files in a review.
+reviews:
+  path_filters:
+    - "!**/*.meta"
+    - "!**/*.glb"

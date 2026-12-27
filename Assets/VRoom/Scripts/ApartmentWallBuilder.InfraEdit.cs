@@ -623,6 +623,40 @@ namespace VRoom
             it.x = trial.x; it.z = trial.z; it.nx = trial.nx; it.nz = trial.nz; it.h = height;
         }
 
+        // The piece of the section being edited that is under the mouse, or null.
+        InfraItem InfUnder(Camera cam, Vector2 mouse, float s)
+        {
+            int en = InfEditNet();
+            if (en < 0 || _infraMode != 1) return null;
+            bool walls = LayerView != 1;
+            InfraItem hit = null;
+            float best = 18f * s;
+            foreach (var it in _infra)
+            {
+                if (it.net != en || (walls && !InfOnWalls(it)) || !InfScreen(cam, it, out var g)) continue;
+                float d = Vector2.Distance(g, mouse);
+                if (d < best) { best = d; hit = it; }
+            }
+
+            return hit;
+        }
+
+        // Does a left click here belong to the networks? Their pieces are drawn above the furniture, so they are taken before it: a socket
+        // behind a cupboard, the choice of its look, and the place of a new piece.
+        bool InfTakesClick(Camera cam, Vector2 mouse, float s)
+        {
+            if (InfEditNet() < 0 || _infraMode != 1) return false;
+            if (_infraAdding != null) return true;
+            var chosen = InfSelected();
+            if (LayerView != 1 && chosen != null && chosen.kind == "socket" && InfScreen(cam, chosen, out var g))
+            {
+                if (InfVariantButton(g, s).Contains(mouse)) return true;
+                for (int k = 1; _infraVariantOpen && k <= 5; k++) if (InfVariantOption(g, s, k).Contains(mouse)) return true;
+            }
+
+            return InfUnder(cam, mouse, s) != null;
+        }
+
         void InfraGUI()
         {
             int en = InfEditNet();
@@ -712,15 +746,7 @@ namespace VRoom
                     return;
                 }
 
-                InfraItem hit = null;
-                float best = 18f * s;
-                foreach (var it in _infra)
-                {
-                    if (it.net != en || (walls && !InfOnWalls(it)) || !InfScreen(cam, it, out var g)) continue;
-                    float d = Vector2.Distance(g, e.mousePosition);
-                    if (d < best) { best = d; hit = it; }
-                }
-
+                var hit = InfUnder(cam, e.mousePosition, s);
                 if (hit != null)
                 {
                     if (_infraSel != hit.id) _infraVariantOpen = false;

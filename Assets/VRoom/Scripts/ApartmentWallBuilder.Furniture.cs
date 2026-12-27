@@ -912,7 +912,7 @@ namespace VRoom
                 }
                 else
                 {
-                    _hoverFurniture = canPick && !overUi ? PickFurniture(ray) : null;
+                    _hoverFurniture = canPick && !overUi && !InfTakesClick(cam, e.mousePosition, s) ? PickFurniture(ray) : null;
                 }
 
                 RefreshFrames();
@@ -1052,6 +1052,12 @@ namespace VRoom
             }
 
             if (e.button != 0 || !canPick) return;
+            if (InfTakesClick(cam, e.mousePosition, s))
+            {
+                if (_selFurniture != null) SelectFurniture(null);
+                return;   // InfraGUI takes it
+            }
+
             var picked = PickFurniture(ray);
             if (picked != null)
             {

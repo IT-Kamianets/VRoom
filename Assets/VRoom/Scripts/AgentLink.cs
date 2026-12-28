@@ -56,6 +56,7 @@ namespace VRoom
             if (Listens)
             {
                 if (_instance == null) Open();
+                else if (_instance._listener == null) _instance.Listen();   // no port was free at the start
                 else _instance.WriteAddress();
                 return;
             }
@@ -67,7 +68,7 @@ namespace VRoom
                 if (!File.Exists(AddressFile)) return;
                 var address = JObject.Parse(File.ReadAllText(AddressFile));
                 address["editor"] = true;
-                File.WriteAllText(AddressFile, address.ToString());
+                Replace(address);
             }
             catch (Exception e)
             {
@@ -126,16 +127,32 @@ namespace VRoom
             try
             {
                 Directory.CreateDirectory(Folder);
-                File.WriteAllText(AddressFile, new JObject
+                Replace(new JObject
                 {
                     ["port"] = _port,
                     ["key"] = _key,
                     ["pid"] = System.Diagnostics.Process.GetCurrentProcess().Id,
-                }.ToString());
+                });
             }
             catch (Exception e)
             {
                 Debug.LogWarning("VRoom: the address for the agent was not written: " + e.Message);
+            }
+        }
+
+        // Written next to the file first and swapped in: the agent may read it at this very moment and must never see half of it.
+        static void Replace(JObject address)
+        {
+            string fresh = AddressFile + "." + System.Diagnostics.Process.GetCurrentProcess().Id + ".new";
+            try
+            {
+                File.WriteAllText(fresh, address.ToString());
+                if (File.Exists(AddressFile)) File.Replace(fresh, AddressFile, null);
+                else File.Move(fresh, AddressFile);
+            }
+            finally
+            {
+                File.Delete(fresh);   // still there only when the swap failed; the key must not stay behind
             }
         }
 
@@ -213,9 +230,8 @@ namespace VRoom
                 {
                     float until = Time.realtimeSinceStartup + Patience;
                     while (b != null && b.RemoteStatus == "working" && Time.realtimeSinceStartup < until) yield return null;
-                    answer = b == null ? "error: Проєкт закрили, поки виконувалася команда."
-                        : b.RemoteStatus == "working" ? "error: VRoom не встиг виконати команду. Перевірте інтернет і повторіть."
-                        : b.RemoteStatus;
+                    if (b != null) b.RemoteCancel();   // too long: it must neither come true later nor answer for the next command
+                    answer = b == null ? "error: Проєкт закрили, поки виконувалася команда." : b.RemoteStatus;
                 }
             }
 

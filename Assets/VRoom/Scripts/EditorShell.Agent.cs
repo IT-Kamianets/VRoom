@@ -16,7 +16,9 @@ namespace VRoom
         static bool _agentChecked;
         static System.Diagnostics.Process _agentProcess;
         static float _agentStartedAt = -1000f;
-        bool _agentStarting;   // the chat says so instead of "Думаю…"
+        int _agentWaiters;     // the opened chat and a sent message may wait for the agent at the same time
+
+        bool _agentStarting => _agentWaiters > 0;   // the chat says so instead of "Думаю…"
 
         // Once per run: in the Editor from the first frames of the shell, in the installed program when the chat is opened (not everybody uses it).
         void AgentEnsureOnce()
@@ -51,6 +53,7 @@ namespace VRoom
         IEnumerator AgentEnsure()
         {
             float until = 0f;
+            bool waiting = false;
             try
             {
                 while (true)
@@ -64,10 +67,13 @@ namespace VRoom
 
                     if (until == 0f)
                     {
-                        // the chat was opened and a message sent right away: the agent is started once, both wait for it
-                        if ((AgentGone() || Time.realtimeSinceStartup - _agentStartedAt > AgentPatience) && !AgentStart()) yield break;
-                        until = _agentStartedAt + AgentPatience;
-                        _agentStarting = _chatDirty = true;
+                        // the chat was opened and a message sent right away: the agent is started once, both wait for it;
+                        // one that is still coming up after that gets more time, not a second one next to it
+                        if (!AgentRunning() && !AgentStart()) yield break;
+                        float now = Time.realtimeSinceStartup;
+                        until = (now - _agentStartedAt < AgentPatience ? _agentStartedAt : now) + AgentPatience;
+                        waiting = _chatDirty = true;
+                        _agentWaiters++;
                     }
 
                     if (Time.realtimeSinceStartup > until || AgentGone() || _chatStopped) yield break;
@@ -76,7 +82,7 @@ namespace VRoom
             }
             finally
             {
-                _agentStarting = false;
+                if (waiting) _agentWaiters--;
                 _chatDirty = true;
             }
         }
@@ -85,6 +91,13 @@ namespace VRoom
         static bool AgentGone()
         {
             try { return _agentProcess != null && _agentProcess.HasExited; }
+            catch { return false; }
+        }
+
+        // The agent we started is still there, even if it does not answer yet.
+        static bool AgentRunning()
+        {
+            try { return _agentProcess != null && !_agentProcess.HasExited; }
             catch { return false; }
         }
 

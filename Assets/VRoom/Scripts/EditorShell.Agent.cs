@@ -8,16 +8,22 @@ using UnityEngine.Networking;
 namespace VRoom
 {
     // Starts the openUnity agent when VRoom is opened without the launcher, so the chat (here and in the browser) just works.
+    // The same in the Unity Editor and in the installed program; there the agent reaches the furniture through AgentLink.
     public partial class EditorShell
     {
-        static bool _agentChecked;
+        const float AgentPatience = 40f;   // seconds the agent has to come up: Node.js starts slowly right after the computer is turned on
 
-        // Once per run of the editor, from the first frames of the shell.
+        static bool _agentChecked;
+        static System.Diagnostics.Process _agentProcess;
+        static float _agentStartedAt = -1000f;
+        bool _agentStarting;   // the chat says so instead of "Думаю…"
+
+        // Once per run: in the Editor from the first frames of the shell, in the installed program when the chat is opened (not everybody uses it).
         void AgentEnsureOnce()
         {
-            if (_agentChecked) return;
+            if (_agentChecked || (!Application.isEditor && _page != Page.Chat)) return;
             _agentChecked = true;
-            if (Application.isEditor) StartCoroutine(AgentEnsure());
+            StartCoroutine(AgentEnsure());
         }
 
         // How the agent was started the last time (the agent saves it itself, in ~/.open-unity/agent.json).
@@ -34,21 +40,59 @@ namespace VRoom
             }
         }
 
+        // The folder of the agent on this computer, or null when it was never started here or is gone.
+        static string AgentFolder()
+        {
+            string folder = (string)AgentConfig()?["folder"];
+            return !string.IsNullOrEmpty(folder) && File.Exists(Path.Combine(folder, "dist", "cli.js")) ? folder : null;
+        }
+
+        // Makes sure the agent answers: starts it when nobody does, and waits until it is up (or until it is clear that it will not be).
         IEnumerator AgentEnsure()
         {
-            bool alive;
-            using (var info = UnityWebRequest.Get(AgentUrl + "/v1/info"))
+            float until = 0f;
+            try
             {
-                info.timeout = 2;
-                yield return info.SendWebRequest();
-                alive = info.responseCode > 0;   // any answer, even a refusal, means an agent is already there
-            }
+                while (true)
+                {
+                    using (var info = UnityWebRequest.Get(AgentUrl + "/v1/info"))
+                    {
+                        info.timeout = 3;
+                        yield return info.SendWebRequest();
+                        if (info.responseCode > 0) yield break;   // any answer, even a refusal, means an agent is there
+                    }
 
-            if (alive) yield break;
-#if UNITY_EDITOR_WIN
-            var config = AgentConfig();
-            string folder = (string)config?["folder"];
-            if (string.IsNullOrEmpty(folder) || !File.Exists(Path.Combine(folder, "dist", "cli.js"))) yield break;
+                    if (until == 0f)
+                    {
+                        // the chat was opened and a message sent right away: the agent is started once, both wait for it
+                        if ((AgentGone() || Time.realtimeSinceStartup - _agentStartedAt > AgentPatience) && !AgentStart()) yield break;
+                        until = _agentStartedAt + AgentPatience;
+                        _agentStarting = _chatDirty = true;
+                    }
+
+                    if (Time.realtimeSinceStartup > until || AgentGone() || _chatStopped) yield break;
+                    yield return new WaitForSecondsRealtime(0.5f);
+                }
+            }
+            finally
+            {
+                _agentStarting = false;
+                _chatDirty = true;
+            }
+        }
+
+        // The agent we started closed at once: there is no Node.js, or it could not start.
+        static bool AgentGone()
+        {
+            try { return _agentProcess != null && _agentProcess.HasExited; }
+            catch { return false; }
+        }
+
+        static bool AgentStart()
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            string folder = AgentFolder();
+            if (folder == null) return false;
             try
             {
                 var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c node dist/cli.js --serve")
@@ -57,18 +101,22 @@ namespace VRoom
                     UseShellExecute = false,
                     CreateNoWindow = true,
                 };
-                if (config["env"] is JObject env)
+                if (AgentConfig()?["env"] is JObject env)
                     foreach (var pair in env) start.EnvironmentVariables[pair.Key] = (string)pair.Value ?? "";
-                start.EnvironmentVariables["OPEN_UNITY_PROJECT"] = Path.GetDirectoryName(Application.dataPath);
+                // The Unity project is known only in the Editor: the installed program leaves the one the agent remembers.
+                if (Application.isEditor) start.EnvironmentVariables["OPEN_UNITY_PROJECT"] = Path.GetDirectoryName(Application.dataPath);
                 string unityBin = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "", "Unity", "bin");
                 start.EnvironmentVariables["PATH"] = unityBin + ";" + start.EnvironmentVariables["PATH"];
-                System.Diagnostics.Process.Start(start);
+                _agentProcess = System.Diagnostics.Process.Start(start);
+                _agentStartedAt = Time.realtimeSinceStartup;
+                return true;
             }
             catch (Exception e)
             {
                 Debug.LogWarning("VRoom: the openUnity agent did not start: " + e.Message);
             }
 #endif
+            return false;
         }
     }
 }

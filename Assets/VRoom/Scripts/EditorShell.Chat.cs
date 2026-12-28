@@ -677,7 +677,7 @@ namespace VRoom
             if (m.textView == null) return;
             // A local model needs half a minute for the first word: an empty bubble looks as if the chat hung.
             bool waiting = _chatBusy && !m.user && m.text.Length == 0 && m == _chatMsgs[_chatMsgs.Count - 1];
-            m.textView.text = waiting ? "Думаю…" : ChatFormat(m.text);
+            m.textView.text = waiting ? _agentStarting ? "Запускаю агента…" : "Думаю…" : ChatFormat(m.text);
             m.textView.gameObject.SetActive(m.text.Length > 0 || m.user || waiting);
             m.toolsView.text = m.tools.Count > 0 ? "• " + string.Join("  • ", m.tools) : "";
             m.toolsView.gameObject.SetActive(m.tools.Count > 0);
@@ -836,8 +836,10 @@ namespace VRoom
         {
             string project = _b.ProjectName;
             string failure = null;
+            AgentLink.Announce();   // the furniture is moved in the VRoom this message came from
+            yield return AgentEnsure();
 
-            for (int attempt = 0; attempt < 2; attempt++)
+            for (int attempt = 0; attempt < 2 && !_chatStopped; attempt++)
             {
                 bool forgotten = false;
                 // the agent session of this project: made once, remembered between runs
@@ -997,8 +999,10 @@ namespace VRoom
         string ChatFailure(UnityWebRequest request)
         {
             if (request.responseCode == 401) return "Агент не прийняв токен. Запустіть ярлик «OpenUnity + VRoom» (він задає токен) або перевірте файл .open-unity/token.";
-            if (request.responseCode == 0 && AgentConfig() == null) return "Агент openUnity на цьому комп'ютері ще не встановлений або жодного разу не запускався, тому чат не може відповісти. Встановіть агента та запустіть його один раз — далі VRoom вмикатиме його сам.";
-            if (request.responseCode == 0) return "Агент не відповідає на " + AgentUrl + ". Запустіть ярлик «OpenUnity + VRoom» або команду open-unity --serve.";
+            if (request.responseCode == 0 && AgentFolder() == null) return "Агент openUnity на цьому комп'ютері ще не встановлений або жодного разу не запускався, тому чат не може відповісти. Встановіть агента та запустіть його один раз — далі VRoom вмикатиме його сам.";
+            if (request.responseCode == 0 && AgentGone()) return "Агент openUnity не запустився. Перевірте, що на комп'ютері встановлено Node.js, і надішліть повідомлення ще раз.";
+            if (request.responseCode == 0) return "Агент не відповідає на " + AgentUrl + ". Надішліть повідомлення ще раз або запустіть ярлик «OpenUnity + VRoom».";
+            if (request.responseCode < 300) return "Зв'язок з агентом обірвався. Надішліть повідомлення ще раз.";   // the answer had begun, then the agent was closed
             return "Агент відповів помилкою " + request.responseCode + ".";
         }
 

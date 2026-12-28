@@ -486,6 +486,7 @@ namespace VRoom
 
             ChatCloudLoad();
             Text(_leftBody, "Напишіть, що зробити з меблями у цій квартирі.", 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 28f);
+            AiBuild();
 
             // the conversation: a scrolling list that takes the free height
             var scrollGo = new GameObject("Chat Scroll", typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(LayoutElement));
@@ -739,8 +740,9 @@ namespace VRoom
         {
             AgentEnsureOnce();
             VoiceTick();
-            FramePacer.ModelThinking = _chatBusy;   // the model needs the video card more than the picture does
+            FramePacer.ModelThinking = _chatBusy && !AiIsClaude;   // the model on this computer needs the video card more than the picture does
             if (_page != Page.Chat || _chatContent == null) return;
+            AiTick();
             ChatFitField();
             if (!_chatDirty) return;
             _chatDirty = false;

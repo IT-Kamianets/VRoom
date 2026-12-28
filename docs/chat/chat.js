@@ -2,10 +2,9 @@
 // A plain JavaScript port of ConversationService and ChatPageComponent of @wawjs/ngx-chat-ai. The Firestore rules check every
 // field of every write, so names, types and values here must stay the same as in that package.
 
-import { aiModel, facts, firebaseConfig, recaptchaSiteKey, site, team, ukrainian } from '/chat/config.js';
+import { aiModel, facts, firebaseConfig, firebaseSdk, recaptchaSiteKey, site, team, ukrainian } from '/chat/config.js';
 import { buildAiCatalog, buildAiInstructions, DEFAULT_ENABLED_AI_RULES, enabledAiRules } from '/chat/rules.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-';
 const LEASE_MS = 120_000; // one tab answers a message; another may take over after this time (the rules say the same)
 const TYPING_DELAY_MS = 1400;
 const MAX_TEXT = 4000;
@@ -34,7 +33,7 @@ let replyTimer = 0;
 
 async function start() {
 	const [appSdk, checkSdk, authSdk, sdk] = await Promise.all(
-		['app', 'app-check', 'auth', 'firestore'].map((name) => import(`${SDK}${name}.js`)),
+		['app', 'app-check', 'auth', 'firestore'].map((name) => import(`${firebaseSdk}${name}.js`)),
 	);
 	const app = appSdk.initializeApp(firebaseConfig);
 
@@ -228,7 +227,7 @@ async function loadRules() {
 }
 
 async function askGemini(profile, history, rules) {
-	const { getAI, getGenerativeModel, GoogleAIBackend, Schema } = await import(`${SDK}ai.js`);
+	const { getAI, getGenerativeModel, GoogleAIBackend, Schema } = await import(`${firebaseSdk}ai.js`);
 	const model = getGenerativeModel(getAI(fb.app, { backend: new GoogleAIBackend() }), {
 		model: aiModel,
 		systemInstruction: buildAiInstructions({ rules, profile, facts }),
@@ -265,6 +264,7 @@ async function open() {
 		await start();
 		loadPersona().then((saved) => { persona = saved; renderPersona(); }).catch(() => undefined);
 		await openConversation();
+		try { localStorage.setItem('vroom.chat', '1'); } catch { /* the main page then shows no unread answers */ }
 
 		const { sdk, ref } = fb;
 

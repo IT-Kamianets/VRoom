@@ -10,6 +10,7 @@ export const firebaseConfig = {
 	appId: '1:398914265119:web:ad455712f029a62018752a',
 	measurementId: 'G-FM18EGGJ3B',
 };
+export const firebaseSdk = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-'; // + 'auth.js' and so on
 export const recaptchaSiteKey = '6LfMvlAuAAAAAHZNYOYgZqgt-WAImMFi8vSS_rzr';
 export const aiModel = 'gemini-3.5-flash-lite';
 

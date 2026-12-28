@@ -61,6 +61,36 @@ textarea{flex:1;min-width:0;min-height:44px;max-height:160px;padding:9px 13px;re
 .fine{flex:none;padding:0 18px 12px;color:var(--muted);font-size:12px;line-height:1.45}
 .hidden-text{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
+/* the team's page (docs/chat/team) */
+.account{display:flex;align-items:center;gap:12px;min-width:0}
+.account span{overflow:hidden;color:var(--muted);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
+.gate{display:block}
+.gate section{max-width:480px;margin:8vh auto 0;padding:28px}
+.gate p{margin:10px 0 18px;color:var(--muted)}
+.inbox{grid-template-columns:340px minmax(0,1fr)}
+.filters{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px;border-bottom:1px solid var(--line)}
+.filters label{color:#d5cde6;font-size:13px;font-weight:600}
+select{display:block;width:100%;min-height:44px;margin-top:5px;padding:0 10px;border:1px solid #ffffff40;border-radius:9px;background:#0d0c18;color:#fff;font:15px Arial,sans-serif}
+.chats{flex:1;min-height:0;padding:8px;overflow-y:auto;overscroll-behavior:contain;list-style:none}
+.chat{display:grid;gap:3px;width:100%;padding:11px 12px;border:1px solid transparent;border-radius:9px;background:none;color:inherit;text-align:left}
+.chat:hover{background:#ffffff0a}
+.chat[aria-pressed=true]{border-color:#b092ff70;background:#b092ff1c}
+.first{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.first strong,.last{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.count{flex:none;padding:0 8px;border-radius:99px;background:#6745b5;color:#fff;font-size:12px;font-weight:700}
+.last{color:#d5cde6;font-size:14px}
+.state{color:var(--muted);font-size:12px}
+.state.waits{color:#ffcf8a}
+.empty{margin:auto;padding:20px;color:var(--muted);text-align:center}
+.opened{flex:1;min-height:0;display:flex;flex-direction:column}
+.top{flex:none;display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.top>div:nth-child(2){flex:1;min-width:0}
+.top h1{font-size:18px}
+.top p{color:var(--muted);font-size:13px}
+.actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.actions .btn{padding:0 13px}
+#back{display:none}
+
 @media(max-width:860px){
 	main{padding:10px;gap:10px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);align-items:stretch}
 	.persona{padding:10px 14px;max-height:40vh}
@@ -71,6 +101,15 @@ textarea{flex:1;min-width:0;min-height:44px;max-height:160px;padding:9px 13px;re
 	.note,.problem{margin-left:14px;margin-right:14px}
 	.composer{padding:8px 14px 6px}
 	.fine{padding:0 14px 8px;font-size:11px}
+}
+@media(max-width:860px){
+	.gate section{margin-top:3vh;padding:20px}
+	.inbox{grid-template-rows:minmax(0,1fr)}
+	.thread,.reading .list{display:none}
+	.reading .thread{display:flex}
+	#back{display:inline-flex}
+	.top{flex-wrap:wrap;padding:10px 14px}
+	.actions{width:100%;justify-content:flex-start}
 }
 @media(max-width:400px){
 	header{padding:8px 12px}

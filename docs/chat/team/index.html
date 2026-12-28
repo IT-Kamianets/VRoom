@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Розмови — VRoom</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b0b18">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/chat/chat.css">
+<script type="module" src="/chat/team.js"></script>
+</head>
+<body class="team">
+<header>
+	<a class="logo" href="/" aria-label="VRoom — на головну"><img src="/favicon.png" alt="" width="34" height="34">VRoom<span>.</span></a>
+	<div class="account"><span id="email"></span><button id="sign-out" class="btn" type="button" hidden>Вийти</button></div>
+</header>
+<main id="gate" class="gate">
+	<section class="card">
+		<h1>Розмови з відвідувачами</h1>
+		<p id="gate-text" role="status">Завантаження...</p>
+		<button id="sign-in" class="btn primary" type="button" hidden>Увійти через Google</button>
+		<noscript><p class="problem">Для цієї сторінки потрібен JavaScript.</p></noscript>
+	</section>
+</main>
+<main id="inbox" class="inbox" hidden>
+	<section class="card panel list" aria-label="Список розмов">
+		<div class="filters">
+			<label>Кому пишуть <select id="by-person"><option value="">Усім</option></select></label>
+			<label>Стан <select id="by-status"><option value="">Усі</option></select></label>
+		</div>
+		<ul id="chats" class="chats"></ul>
+		<p id="chats-note" class="note" role="status"></p>
+	</section>
+	<section class="card panel thread" aria-label="Розмова">
+		<p id="empty" class="empty">Вибери розмову, щоб побачити повідомлення.</p>
+		<div id="thread" class="opened" hidden>
+			<div class="top">
+				<button id="back" class="btn" type="button" aria-label="До списку розмов">←</button>
+				<div><h1 id="who"></h1><p id="about"></p></div>
+				<div class="actions">
+					<button id="take" class="btn" type="button">Взяти розмову</button>
+					<button id="to-ai" class="btn" type="button">Повернути ШІ</button>
+					<button id="close" class="btn" type="button">Закрити</button>
+				</div>
+			</div>
+			<div id="log" class="log" role="log" aria-live="off" aria-label="Повідомлення" tabindex="0"></div>
+			<p id="note" class="note" role="status"></p>
+			<div id="problem" class="problem" role="alert" hidden></div>
+			<form id="composer" class="composer">
+				<label for="draft">Відповідь від команди</label>
+				<div class="line">
+					<textarea id="draft" rows="1" maxlength="4000" enterkeyhint="send" autocomplete="off"></textarea>
+					<button id="send" class="btn primary" type="submit" disabled>Надіслати</button>
+				</div>
+			</form>
+		</div>
+	</section>
+</main>
+</body>
+</html>

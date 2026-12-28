@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Чат: Крістіна — VRoom</title>
+<meta name="description" content="Напиши команді VRoom про 3D-редактор, VR, встановлення та збереження проєктів.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b0b18">
+<link rel="canonical" href="https://vroom.itkamianets.com/chat/kristina/">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/chat/chat.css">
+<script type="module" src="/chat/chat.js"></script>
+</head>
+<body data-profile="vroom-kristina">
+<header>
+	<a class="logo" href="/" aria-label="VRoom — на головну"><img src="/favicon.png" alt="" width="34" height="34">VRoom<span>.</span></a>
+	<a class="btn" href="/#team">← До команди</a>
+</header>
+<main>
+	<aside class="card persona">
+		<div class="who">
+			<span class="face" id="face" aria-hidden="true"></span>
+			<div>
+				<h1 id="name">Чат</h1>
+				<p id="role"></p>
+			</div>
+		</div>
+		<details id="about">
+			<summary>Про що можна запитати</summary>
+			<ul id="topics"></ul>
+		</details>
+	</aside>
+	<section class="card panel" aria-label="Розмова">
+		<div id="log" class="log" role="log" aria-live="off" aria-label="Повідомлення" tabindex="0"></div>
+		<p id="note" class="note" role="status"></p>
+		<div id="problem" class="problem" role="alert" hidden><span id="problem-text"></span> <button id="retry" class="link" type="button">Повторити</button></div>
+		<form id="composer" class="composer">
+			<label for="draft">Напиши повідомлення</label>
+			<div class="line">
+				<textarea id="draft" rows="1" maxlength="4000" enterkeyhint="send" autocomplete="off"></textarea>
+				<button id="send" class="btn primary" type="submit" disabled>Надіслати</button>
+			</div>
+		</form>
+		<p class="fine">Спершу відповідає ШІ (Google Gemini), розмова зберігається. <a href="/privacy.html#chat">Конфіденційність</a>. Сайт захищає reCAPTCHA: <a href="https://policies.google.com/privacy">політика</a> й <a href="https://policies.google.com/terms">умови</a> Google.</p>
+		<noscript><p class="problem">Для чату потрібен JavaScript.</p></noscript>
+	</section>
+</main>
+</body>
+</html>

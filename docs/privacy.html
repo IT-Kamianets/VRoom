@@ -17,7 +17,7 @@ hr{border:0;border-top:1px solid #ffffff20;margin:44px 0}
 <main>
 <p><a href="./">← VRoom</a></p>
 <h1>Політика конфіденційності VRoom</h1>
-<p class="muted">Остання редакція: 15 листопада 2026 р. · Розробник: IT Kamianets · Застосунок: VRoom (com.itkamianets.vroom)</p>
+<p class="muted">Остання редакція: 28 грудня 2026 р. · Розробник: IT Kamianets · Застосунок: VRoom (com.itkamianets.vroom)</p>
 
 <p>VRoom — застосунок для створення й перегляду 3D-інтер’єрів квартир (ПК та Meta Quest 3). Ця політика пояснює, які дані ми збираємо, навіщо їх використовуємо і як ними можна керувати.</p>
 
@@ -26,6 +26,7 @@ hr{border:0;border-top:1px solid #ffffff20;margin:44px 0}
 <li><b>Дані облікового запису.</b> Під час входу через Google або електронну пошту ми отримуємо адресу електронної пошти та унікальний ідентифікатор користувача (UID). Пароль до вашого облікового запису Google ми не отримуємо і не зберігаємо.</li>
 <li><b>Дані проєктів.</b> Назва створеного вами проєкту, його ідентифікатор і дата створення. Надалі до цього додаватиметься опис самої кімнати (розстановка меблів), яку ви створюєте у проєкті.</li>
 <li><b>Технічні дані.</b> Сервіси Firebase та платформа пристрою (наприклад Meta Horizon OS) можуть автоматично обробляти технічну інформацію: IP-адресу, модель пристрою, версію системи, журнали збоїв. Ми не використовуємо її для ідентифікації окремих осіб.</li>
+<li id="chat"><b>Повідомлення в чаті на сайті.</b> Коли ви пишете команді на сторінках vroom.itkamianets.com/chat, ми зберігаємо текст розмови, час повідомлень і випадковий ідентифікатор гостя. Реєстрація, ім’я та електронна пошта для цього не потрібні. Не пишіть у чаті паролі, платіжні та інші конфіденційні дані.</li>
 </ul>
 <p>Ми не збираємо точне місцеположення, контакти, фотографії, записи з мікрофона чи камери, платіжні дані.</p>
 
@@ -33,15 +34,18 @@ hr{border:0;border-top:1px solid #ffffff20;margin:44px 0}
 <ul>
 <li>щоб автентифікувати вас і надати доступ до ваших проєктів;</li>
 <li>щоб зберігати проєкти й синхронізувати їх між ПК та Meta Quest 3;</li>
+<li>щоб відповідати на ваші повідомлення в чаті;</li>
 <li>щоб забезпечувати безпеку та працездатність застосунку.</li>
 </ul>
 <p>Ми не показуємо рекламу, не продаємо і не передаємо ваші дані третім особам для маркетингу.</p>
 
 <h2>3. Кому передаються дані</h2>
 <p>Дані обробляються сервісами Google Firebase (Authentication та Cloud Firestore) як нашим постачальником послуг. Умови та політики: <a href="https://firebase.google.com/support/privacy">firebase.google.com/support/privacy</a> і <a href="https://policies.google.com/privacy">policies.google.com/privacy</a>. Дані передаються з використанням шифрування (HTTPS/TLS). Доступ до даних проєкту має лише його власник — це забезпечено правилами безпеки Firestore.</p>
+<p>Розмови в чаті на сайті зберігаються у Firebase. Щоб підготувати відповідь, повідомлення обробляє штучний інтелект Google Gemini (через Firebase AI Logic). Розмову бачите ви та команда IT Kamianets, яка відповідає, коли ШІ не може допомогти. Від автоматичних запитів чат захищає Google reCAPTCHA (Firebase App Check).</p>
 
 <h2>4. Зберігання та видалення</h2>
 <p>Дані зберігаються, доки існує ваш обліковий запис. Окремий проєкт можна видалити в застосунку. Щоб видалити обліковий запис і всі пов’язані з ним дані, створіть запит на сторінці <a href="https://github.com/IT-Kamianets/VRoom/issues">github.com/IT-Kamianets/VRoom/issues</a> (не вказуйте в ньому конфіденційні дані) — ми видалимо дані протягом 30 днів.</p>
+<p>Розмова в чаті зберігається й після закриття сторінки. Щоб її видалити, напишіть про це в самому чаті.</p>
 
 <h2>5. Діти</h2>
 <p>VRoom не призначений для дітей віком до 13 років, і ми свідомо не збираємо їхні дані.</p>
@@ -58,7 +62,7 @@ hr{border:0;border-top:1px solid #ffffff20;margin:44px 0}
 <hr>
 
 <h1 lang="en">VRoom Privacy Policy</h1>
-<p class="muted" lang="en">Last updated: November 15, 2026 · Developer: IT Kamianets · App: VRoom (com.itkamianets.vroom)</p>
+<p class="muted" lang="en">Last updated: December 28, 2026 · Developer: IT Kamianets · App: VRoom (com.itkamianets.vroom)</p>
 <div lang="en">
 <p>VRoom is an app for creating and viewing 3D apartment interiors (PC and Meta Quest 3). This policy explains what data we collect, why, and how you can control it.</p>
 <h2>1. Data we collect</h2>
@@ -66,14 +70,17 @@ hr{border:0;border-top:1px solid #ffffff20;margin:44px 0}
 <li><b>Account data:</b> when you sign in with Google or email we receive your email address and a unique user ID (UID). We never receive or store your Google password.</li>
 <li><b>Project data:</b> the name, ID and creation date of the projects you create, and later the room layout you build in a project.</li>
 <li><b>Technical data:</b> Firebase and the device platform (e.g. Meta Horizon OS) may automatically process technical information such as IP address, device model, OS version and crash logs.</li>
+<li><b>Messages in the website chat:</b> when you write to the team at vroom.itkamianets.com/chat, we store the text of the conversation, the time of the messages and a random guest ID. No registration, name or email is needed. Do not write passwords, payment details or other confidential data in the chat.</li>
 </ul>
 <p>We do not collect precise location, contacts, photos, camera or microphone recordings, or payment data.</p>
 <h2>2. How we use data</h2>
-<p>To authenticate you, store and sync your projects between PC and Meta Quest 3, and keep the app secure and working. We show no ads and do not sell or share your data for marketing.</p>
+<p>To authenticate you, store and sync your projects between PC and Meta Quest 3, answer your chat messages, and keep the app secure and working. We show no ads and do not sell or share your data for marketing.</p>
 <h2>3. Sharing</h2>
 <p>Data is processed by Google Firebase (Authentication and Cloud Firestore) as our service provider and is encrypted in transit (HTTPS/TLS). Only the owner of a project can access its data, enforced by Firestore security rules.</p>
+<p>Website chats are stored in Firebase. To prepare a reply, the messages are processed by Google Gemini (through Firebase AI Logic). A conversation is seen by you and by the IT Kamianets team, which answers when the AI cannot help. Google reCAPTCHA (Firebase App Check) protects the chat from automated requests.</p>
 <h2>4. Retention and deletion</h2>
 <p>Data is kept while your account exists. You can delete a project in the app. To delete your account and all associated data, open a request at <a href="https://github.com/IT-Kamianets/VRoom/issues">github.com/IT-Kamianets/VRoom/issues</a> (do not post confidential details); we will delete the data within 30 days.</p>
+<p>A chat conversation is kept after the page is closed. To have it deleted, ask for it in the chat itself.</p>
 <h2>5. Children</h2>
 <p>VRoom is not intended for children under 13 and we do not knowingly collect their data.</p>
 <h2>6. Your rights and contact</h2>

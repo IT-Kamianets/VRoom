@@ -1,0 +1,87 @@
+/* The team chat. The colours, the logo and the buttons are those of the main page (docs/index.html). */
+:root{color-scheme:dark;scrollbar-color:#5a4f7a transparent;--bg:#0b0b18;--panel:#151422;--line:#ffffff1f;--muted:#a9a4bf;--purple:#b092ff;--blue:#759aff;--height:100dvh;--top:0px}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg)}
+body{position:fixed;top:var(--top);left:0;right:0;height:var(--height);display:flex;flex-direction:column;color:#f3f1ff;font-family:Arial,sans-serif;font-size:15px;line-height:1.55}
+a{color:inherit}
+button{font:inherit;cursor:pointer}
+p,h1,ul{margin:0;padding:0}
+:focus-visible{outline:3px solid var(--purple);outline-offset:2px}
+
+header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px max(16px,calc((100vw - 1136px)/2));border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;font-size:24px;font-weight:800;letter-spacing:-1px;text-decoration:none}
+.logo img{border-radius:9px}
+.logo span{margin-left:-10px;color:#a082ef}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:1px solid #ffffff25;border-radius:8px;background:#ffffff08;color:inherit;font-size:14px;font-weight:600;text-decoration:none;white-space:nowrap}
+.btn:hover{background:#ffffff14}
+.primary{border-color:#b596ff55;background:linear-gradient(115deg,#7d55dd,#4563d6);color:#fff}
+.primary:hover{background:linear-gradient(115deg,#8c65ea,#5472e4)}
+.primary:disabled{opacity:.5;cursor:default}
+
+main{flex:1;min-height:0;width:100%;max-width:1168px;margin:0 auto;padding:16px;display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+.card{border:1px solid var(--line);border-radius:14px;background:linear-gradient(130deg,#1a172a,#11101e)}
+.persona{padding:20px;max-height:100%;overflow:auto}
+.who{display:flex;align-items:center;gap:14px}
+.who>div{min-width:0}
+.face{flex:none;width:96px;height:96px;border-radius:12px;overflow:hidden;display:grid;place-items:center;background:linear-gradient(130deg,#a17aff,#5676ef);color:#fff;font-size:30px;font-weight:700}
+.face img{display:block;width:100%;height:100%;object-fit:cover}
+h1{font-size:22px;line-height:1.25;overflow-wrap:anywhere}
+.who p{color:var(--muted);font-size:14px}
+details{margin-top:16px}
+summary{padding:6px 0;color:#c5b0ff;font-size:14px;font-weight:600;cursor:pointer}
+details ul{list-style:none;color:var(--muted);font-size:14px}
+details li{display:flex;gap:9px;margin:8px 0}
+details li:before{content:'✓';color:var(--purple)}
+
+.panel{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.log{flex:1;min-height:0;padding:18px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;overscroll-behavior:contain}
+.log:focus-visible{outline-offset:-3px}
+.log>:first-child{margin-top:auto}
+.message{max-width:min(84%,620px);align-self:flex-start}
+.message.user{align-self:flex-end}
+.sender{margin:0 0 3px 2px;color:#c5b0ff;font-size:12px;font-weight:600}
+.human .sender{color:#9ab4ff}
+.text{padding:10px 14px;border-radius:4px 14px 14px 14px;background:#2a213c;color:#ece5fb;white-space:pre-wrap;overflow-wrap:anywhere}
+.human .text{background:#1d2a4d;color:#e6edff}
+.user .text{border-radius:14px 4px 14px 14px;background:#6745b5;color:#fff}
+.failed .text{background:#4b2a45}
+.meta{margin:3px 2px 0;color:var(--muted);font-size:12px}
+.user .meta{text-align:right}
+.failed .meta{color:#ffb3bd}
+.note{flex:none;min-height:23px;margin:0 18px 8px;color:var(--muted);font-size:14px}
+.typing:after{content:'';display:inline-block;width:7px;height:7px;margin-left:7px;border-radius:50%;background:var(--purple);animation:pulse 1s infinite alternate}
+@keyframes pulse{from{opacity:.25}to{opacity:1}}
+.problem{flex:none;margin:0 18px 10px;padding:9px 13px;border:1px solid #ff8c9c55;border-radius:9px;background:#ff6c800f;color:#ffc4cb;font-size:14px}
+.link{min-height:28px;padding:0 4px;border:0;background:none;color:#fff;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.composer{flex:none;padding:10px 18px 8px;border-top:1px solid var(--line)}
+.composer label{display:block;margin-bottom:5px;color:#d5cde6;font-size:13px;font-weight:600}
+.line{display:flex;align-items:flex-end;gap:10px}
+textarea{flex:1;min-width:0;min-height:44px;max-height:160px;padding:9px 13px;resize:none;border:1px solid #ffffff40;border-radius:9px;background:#0d0c18;color:#fff;font:16px/1.5 Arial,sans-serif}
+.fine{flex:none;padding:0 18px 12px;color:var(--muted);font-size:12px;line-height:1.45}
+.hidden-text{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+@media(max-width:860px){
+	main{padding:10px;gap:10px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);align-items:stretch}
+	.persona{padding:10px 14px;max-height:40vh}
+	.face{width:60px;height:60px;border-radius:10px;font-size:22px}
+	h1{font-size:18px}
+	details{margin-top:4px}
+	.log{padding:14px}
+	.note,.problem{margin-left:14px;margin-right:14px}
+	.composer{padding:8px 14px 6px}
+	.fine{padding:0 14px 8px;font-size:11px}
+}
+@media(max-width:400px){
+	header{padding:8px 12px}
+	.btn{padding:0 13px}
+	.message{max-width:92%}
+}
+/* the keyboard is open, or the phone lies on its side: only the messages and the composer stay */
+@media(max-height:480px){
+	main{padding:6px 10px}
+	header{padding-top:4px;padding-bottom:4px}
+	.persona,.fine{display:none}
+	main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

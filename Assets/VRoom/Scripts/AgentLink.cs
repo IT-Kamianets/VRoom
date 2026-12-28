@@ -233,6 +233,10 @@ namespace VRoom
                     if (b != null) b.RemoteCancel();   // too long: it must neither come true later nor answer for the next command
                     answer = b == null ? "error: Проєкт закрили, поки виконувалася команда." : b.RemoteStatus;
                 }
+
+                bool changes = (string)ask.Command["command"] is "place" or "move" or "remove" or "tidy";
+                if (changes && b != null && b.SaveFailed && answer.StartsWith("ok:", StringComparison.Ordinal))
+                    answer += " Увага: записати проєкт на диск не вдалося, тому після закриття VRoom ця зміна зникне. Скажіть це користувачеві й порадьте перевірити вільне місце на диску.";
             }
 
             Answer(ask.Context, 200, answer);

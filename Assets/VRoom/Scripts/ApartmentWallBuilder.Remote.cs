@@ -32,6 +32,14 @@ namespace VRoom
             RemoteStatus = "error: VRoom не встиг завантажити меблі з інтернету. Нічого не поставлено. Перевірте інтернет і повторіть команду.";
         }
 
+        // The open project is being deleted: the command that is still loading something ends here.
+        void RemoteLeave()
+        {
+            if (RemoteStatus != "working") return;
+            _remoteRun++;
+            RemoteStatus = RemoteElsewhere;
+        }
+
         /// <summary>The whole catalog, one model per line: its title and its category and tags (a model with an odd title is found by them).</summary>
         public async void RemoteCatalogList()
         {

@@ -104,7 +104,7 @@ select{display:block;width:100%;min-height:44px;margin-top:5px;padding:0 10px;bo
 }
 @media(max-width:860px){
 	.gate section{margin-top:3vh;padding:20px}
-	.inbox{grid-template-rows:minmax(0,1fr)}
+	.inbox{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 	.thread,.reading .list{display:none}
 	.reading .thread{display:flex}
 	#back{display:inline-flex}

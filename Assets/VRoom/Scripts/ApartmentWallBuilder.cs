@@ -114,10 +114,18 @@ namespace VRoom
                 System.IO.File.WriteAllText(fresh, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
                 if (System.IO.File.Exists(SavePath)) System.IO.File.Replace(fresh, SavePath, SavePath + ".bak");
                 else System.IO.File.Move(fresh, SavePath);
+                SaveFailed = false;
                 if (savedCur >= 0) CloudQueue(saved[savedCur]);   // a copy in the account, for the headset
             }
-            catch (System.Exception e) { Debug.LogWarning("Не вдалося зберегти проєкти: " + e.Message); }
+            catch (System.Exception e)
+            {
+                SaveFailed = true;
+                Debug.LogWarning("Не вдалося зберегти проєкти: " + e.Message);
+            }
         }
+
+        /// <summary>The last save did not reach the disk: what was changed is only on the screen.</summary>
+        public bool SaveFailed { get; private set; }
 
         [System.NonSerialized] bool _projectsRead;   // Save() writes only after Load() has read the file
 
@@ -288,6 +296,7 @@ namespace VRoom
             string name = _projects[index].name;
             if (index == _cur)
             {
+                RemoteLeave();   // the next project takes this number: a command that is still loading must not end in it
                 _cur = -1;
                 StairsCancel();
                 if (_floorIndex != 0) Exchange();

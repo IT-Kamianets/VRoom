@@ -19,15 +19,37 @@ namespace VRoom
 
         List<AssetraCatalog.Item> _remoteCatalog;
 
+        const string RemoteElsewhere = "error: Поки модель завантажувалася, відкрили інший поверх або проєкт. Нічого не поставлено, повторіть команду.";
+
+        /// <summary>
+        /// Gives up the command that is still loading something, so it can be repeated: when its download ends after all, nothing is
+        /// placed and its result is not taken for the result of the next command. A command that has ended stays as it is.
+        /// </summary>
+        public void RemoteCancel()
+        {
+            if (RemoteStatus != "working") return;
+            _remoteRun++;
+            RemoteStatus = "error: VRoom не встиг завантажити меблі з інтернету. Нічого не поставлено. Перевірте інтернет і повторіть команду.";
+        }
+
+        // The open project is being deleted: the command that is still loading something ends here.
+        void RemoteLeave()
+        {
+            if (RemoteStatus != "working") return;
+            _remoteRun++;
+            RemoteStatus = RemoteElsewhere;
+        }
+
         /// <summary>The whole catalog, one model per line: its title and its category and tags (a model with an odd title is found by them).</summary>
         public async void RemoteCatalogList()
         {
             RemoteStatus = "working";
             _remoteStarted = Time.realtimeSinceStartup;
+            long mine = ++_remoteRun;
             try
             {
                 if (_remoteCatalog == null) _remoteCatalog = await AssetraCatalog.LoadAsync();
-                if (this == null) return;
+                if (this == null || mine != _remoteRun) return;
                 var text = new StringBuilder();
                 foreach (var item in _remoteCatalog)
                 {
@@ -41,7 +63,7 @@ namespace VRoom
             }
             catch (Exception exception)
             {
-                RemoteStatus = "error: " + exception.Message;
+                if (mine == _remoteRun) RemoteStatus = "error: " + exception.Message;
             }
         }
 
@@ -63,7 +85,8 @@ namespace VRoom
             if (RemoteStatus == "working" && Time.realtimeSinceStartup - _remoteStarted < 60f) { return; }
             _remoteStarted = Time.realtimeSinceStartup;
             RemoteStatus = "working";
-            long mine = ++_remoteRun;
+            long mine = ++_remoteRun;   // a later command, or RemoteCancel, takes the turn away: this one then ends without placing anything
+            int project = _cur;
 
             try
             {
@@ -71,7 +94,8 @@ namespace VRoom
                 if (_loadingModel || _carry != null) { RemoteStatus = "error: VRoom зараз займається іншими меблями."; return; }
 
                 if (_remoteCatalog == null) _remoteCatalog = await AssetraCatalog.LoadAsync();
-                if (this == null) return;
+                if (this == null || mine != _remoteRun) return;
+                if (project != _cur) { RemoteStatus = RemoteElsewhere; return; }
 
                 var item = FindCatalogItem(query, out var instead);
                 if (item == null) { RemoteStatus = "error: У каталозі немає моделі за запитом «" + query + "»." + RemoteAlike(query); return; }
@@ -92,15 +116,15 @@ namespace VRoom
                     if (problem != null) { RemoteStatus = "error: " + problem; return; }
                 }
 
-                int floor = _floorIndex, project = _cur;
+                int floor = _floorIndex;
                 var piece = await LoadPiece(item.Title, item.PlayUrl);
                 if (this == null || piece == null) return;
-                if (floor != _floorIndex || project != _cur)
+                if (mine != _remoteRun || floor != _floorIndex || project != _cur)
                 {
-                    // the person went up or down the stairs meanwhile: the place was chosen on the other floor
+                    // given up meanwhile, or the person went up or down the stairs: the place was chosen on the other floor
                     _info.Remove(piece);
                     Destroy(piece);
-                    RemoteStatus = "error: Поки модель завантажувалася, відкрили інший поверх або проєкт. Нічого не поставлено, повторіть команду.";
+                    if (mine == _remoteRun) RemoteStatus = RemoteElsewhere;
                     return;
                 }
 
@@ -217,7 +241,7 @@ namespace VRoom
             }
             catch (Exception exception)
             {
-                RemoteStatus = "error: " + exception.Message;
+                if (mine == _remoteRun) RemoteStatus = "error: " + exception.Message;
             }
             finally
             {

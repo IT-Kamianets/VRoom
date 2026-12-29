@@ -59,6 +59,7 @@ namespace VRoom
 
         void OnDestroy()
         {
+            CloudEnd();
             foreach (var import in _imports) import.Dispose();
             _imports.Clear();
             EndToolInput();

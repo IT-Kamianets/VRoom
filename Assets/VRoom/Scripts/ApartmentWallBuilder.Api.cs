@@ -116,6 +116,7 @@ namespace VRoom
             if (name.Length == 0 || FindProjectIndex(name) >= 0) return false;
             _projects.Add(new Project { name = name });
             Save();
+            CloudQueue(_projects[_projects.Count - 1]);
             Version++;
             return true;
         }
@@ -140,6 +141,7 @@ namespace VRoom
             _projects[i].name = name.Trim();
             _projects[i].draft = false;   // a named project is saved
             Save();
+            CloudQueue(_projects[i], 0f);
             Version++;
         }
         public void DeleteProjectAt(int i) { if (i >= 0 && i < _projects.Count) DeleteProject(i); }

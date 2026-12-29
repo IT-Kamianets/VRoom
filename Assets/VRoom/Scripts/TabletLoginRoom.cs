@@ -54,6 +54,7 @@ namespace VRoom
         private GameObject _loadingPage, _loginPage, _startPage, _modal;
         private const string GoogleText = "<size=40>G</size>   Увійти через Google";
         private bool _startBlank;               // "continue without a project"
+        private RemoteProject _startShared;   // a project opened by its id
         private string _startProjectName;   // the name typed in "new project"
         private Button _googleButton;
         private TMP_Text _googleLabel, _loginStatus, _modalStatus;
@@ -271,23 +272,34 @@ namespace VRoom
             var shell = builder.gameObject.AddComponent<EditorShell>();
             shell.StartProjectName = _startProjectName;
             shell.StartBlank = _startBlank;
+            shell.StartShared = _startShared;
+            _startShared = null;
             shell.Init(builder, font);
             var accountProjects = _store;
             shell.OnProjectRenamed = async (oldName, newName) =>
             {
                 try { if (accountProjects != null) await accountProjects.RenameByNameAsync(oldName, newName); } catch (Exception) { }
             };
-            shell.OnProjectDeleted = async name =>
+            shell.OnProjectDeleted = async id =>
             {
-                try { if (accountProjects != null) await accountProjects.DeleteByNameAsync(name); } catch (Exception) { }
+                await builder.CloudFlushAsync();   // the account deletes it too, before its list is read again
+                try { if (accountProjects != null) await accountProjects.ForgetAsync(id); } catch (Exception) { }
                 ReturnToStart();   // the open project is gone: back to the start screen
             };
             shell.OnHome = () => { PlayerPrefs.DeleteKey(LastProjectKey); ReturnToStart(); };
-            shell.OnSignOut =() => { PlayerPrefs.DeleteKey(LastProjectKey); bootstrap?.SignOut(); ReturnToLogin(); };
+            shell.OnSignOut = async () =>
+            {
+                await builder.CloudFlushAsync();   // the last changes go while the account is still known
+                PlayerPrefs.DeleteKey(LastProjectKey);
+                bootstrap?.SignOut();
+                ReturnToLogin();
+            };
             shell.OnDeleteAccount = async () =>
             {
+                await builder.CloudStopAsync();   // nothing goes to an account that is being deleted
                 var error = bootstrap != null ? await bootstrap.DeleteAccountAsync() : "Немає з'єднання з Firebase.";
                 if (error == null) ReturnToLogin();
+                else builder.CloudResume();
                 return error;
             };
             UpdateWatcher.Begin(font, () => builder.SaveNow());   // keeps checking for a newer build while the editor is open
@@ -305,7 +317,7 @@ namespace VRoom
                 {
                     await store.LoadAsync();
                     if (builder == null) break;
-                    foreach (var item in store.Items.ToArray()) builder.AddProjectIfMissing(item.name);
+                    foreach (var item in store.Items.ToArray()) builder.AddAccountProject(item.id, item.name);
                 }
                 catch (Exception)
                 {
@@ -782,7 +794,7 @@ namespace VRoom
             if (_store != null) foreach (var info in _store.Items) if (!names.Contains(info.name)) names.Add(info.name);
             var items = names;
             var shown = Mathf.Min(items.Count, 6);
-            var height = 330f + Mathf.Max(1, shown) * 84f;
+            var height = 480f + Mathf.Max(1, shown) * 84f;
             var card = OpenModal("Відкрити проєкт", height);
             if (items.Count == 0)
             {
@@ -797,11 +809,44 @@ namespace VRoom
             }
 
             var y = 130f + Mathf.Max(1, shown) * 84f + 20f;
+            Label(card, "Або відкрийте проєкт іншої людини за його ID", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, y, 664f, 32f);
+            var idField = Field(card, 48f, y + 40f, 480f, 64f, "ID проєкту", false);
+            idField.characterLimit = 300;   // a link with the id fits too
+            idField.onSubmit.AddListener(_ => OpenById(idField.text));
+            var openId = MakeButton(card, "Open by id", 544f, y + 40f, 168f, 64f, PanelHi, 32f, () => OpenById(idField.text));
+            Label(openId.transform, "Відкрити", 24f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 168f, 48f);
+            y += 130f;
             var skip = MakeButton(card, "Skip", 48f, y, 400f, 64f, Accent, 32f, () => { _startProjectName = null; _startBlank = true; EnterApartment(); });
             Label(skip.transform, "Продовжити без проєкту", 24f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 400f, 48f);
             var cancel = MakeButton(card, "Cancel", 472f, y, 240f, 64f, PanelHi, 32f, CloseModal);
             Label(cancel.transform, "Закрити", 24f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 240f, 48f);
             _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -(height - 80f));
+        }
+
+        private bool _openingId;
+
+        // Another person gave the id of their project: it opens here as a copy.
+        private async void OpenById(string text)
+        {
+            if (_openingId || _modalStatus == null) return;
+            _openingId = true;
+            var status = _modalStatus;
+            status.color = Muted;
+            status.text = "Шукаємо проєкт…";
+            var (project, problem) = await ApartmentWallBuilder.FindSharedAsync(text);
+            _openingId = false;
+            if (this == null || status == null || _entered) return;   // the window was closed meanwhile
+            if (problem != null)
+            {
+                status.color = Bad;
+                status.text = problem;
+                return;
+            }
+
+            _startShared = project;
+            _startProjectName = null;
+            _startBlank = false;
+            EnterApartment();
         }
 
         // ---------------------------------------------------------------- UI building blocks (positions are from the top left, in 1920 x 1080)

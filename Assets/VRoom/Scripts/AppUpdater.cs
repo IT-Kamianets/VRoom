@@ -91,6 +91,7 @@ namespace VRoom
                     if (request.result != UnityWebRequest.Result.Success) return "Не вдалося завантажити оновлення: " + request.error;
                 }
 
+                await ApartmentWallBuilder.FlushOpenAsync();   // the last changes go to the account first: then the program closes at once
                 System.Diagnostics.Process.Start(path, "/SILENT /CLOSEAPPLICATIONS");
                 Application.Quit();
                 return null;

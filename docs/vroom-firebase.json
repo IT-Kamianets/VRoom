@@ -20,6 +20,7 @@
     "name": "string",
     "ownerUid": "string: Firebase uid of the creator, or 'web-<id>' for a web editor user; never changes",
     "listingId": "string | null: set by the web editor; VRoom keeps whatever is there",
+    "visibility": "'link' | 'private', may be missing (= private): 'link' lets everyone who has the id read the project, without an account too; a save must keep it",
     "scene": "map: 3D ITKP scene 1.1.0 plus metadata.properties.vroom on every object",
     "revision": "integer: +1 on every save; a save is accepted only if the revision is still the one the project was opened with",
     "createdAt": "integer: ms since 1970-01-01 UTC",

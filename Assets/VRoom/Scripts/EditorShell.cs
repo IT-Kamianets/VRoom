@@ -54,7 +54,7 @@ namespace VRoom
         readonly Dictionary<string, Sprite> _icons = new Dictionary<string, Sprite>();
 
         RectTransform _leftBody, _rightBody;
-        TMP_Text _toast, _bottomName, _bottomSub, _bottomArea, _bottomWalls, _bottomUpdated;
+        TMP_Text _toast, _bottomName, _bottomSub, _bottomArea, _bottomWalls, _bottomUpdated, _bottomCloud;
         Button _undoButton, _redoButton;
         readonly List<Button> _tabButtons = new List<Button>();
         int _railClicks;   // how many times a rail button was pressed (the tutorial waits for a press)
@@ -223,7 +223,12 @@ namespace VRoom
             if (!_firstPageChosen && Time.frameCount > 4)
             {
                 _firstPageChosen = true;
-                if (StartBlank) _b.CreateDraftProject();   // "continue without a project"
+                if (StartShared != null)   // found by its id on the start screen
+                {
+                    if (!_b.OpenShared(StartShared)) _b.CreateDraftProject();
+                    StartShared = null;
+                }
+                else if (StartBlank) _b.CreateDraftProject();   // "continue without a project"
                 else if (!string.IsNullOrEmpty(StartProjectName)) _b.OpenOrCreateProject(StartProjectName);   // a project picked or created on the start screen
                 else if (!_b.Ready)
                 {
@@ -286,12 +291,14 @@ namespace VRoom
                 _b.MessageArea = new Rect(_toastCorners[0].x, Screen.height - _toastCorners[2].y, _toastCorners[2].x - _toastCorners[0].x, _toastCorners[2].y - _toastCorners[0].y);
             }
             else _b.MessageArea = Rect.zero;
+            if (_b.CloudState != _cloudShown) ShowCloudState();
             if (_undoButton != null) _undoButton.interactable = _b.CanUndo;
             if (_redoButton != null) _redoButton.interactable = _b.CanRedo;
         }
 
         /// <summary>The name typed in "new project" on the start screen: that project is created when the editor opens.</summary>
         public string StartProjectName { get; set; }
+        public RemoteProject StartShared { get; set; }   // a project opened by its id
         public bool StartBlank { get; set; }   // open an empty unsaved project
 
         bool _firstPageChosen;
@@ -916,8 +923,25 @@ namespace VRoom
 
             _bottomArea = StatText(bar, 460f, 180f);
             _bottomWalls = StatText(bar, 640f, 230f);
-            _bottomUpdated = StatText(bar, 900f, 420f);
+            _bottomUpdated = StatText(bar, 900f, 340f);
+            _bottomCloud = StatText(bar, 1250f, 620f);
+            ShowCloudState();
+        }
 
+        CloudState _cloudShown;
+
+        // Is the open project in the account? Always in sight, so nobody closes the program with a change that is only here.
+        void ShowCloudState()
+        {
+            _cloudShown = _b.CloudState;
+            switch (_cloudShown)
+            {
+                case CloudState.Saved: _bottomCloud.text = "Збережено в акаунті"; _bottomCloud.color = Good; break;
+                case CloudState.Saving: _bottomCloud.text = "Зберігаємо в акаунт…"; _bottomCloud.color = Muted; break;
+                case CloudState.Waiting: _bottomCloud.text = "Ще не в акаунті: спробуємо знову протягом хвилини"; _bottomCloud.color = Bad; break;
+                case CloudState.NotSignedIn: _bottomCloud.text = "Лише на цьому комп'ютері: ви не ввійшли в акаунт"; _bottomCloud.color = Bad; break;
+                default: _bottomCloud.text = ""; break;
+            }
         }
 
         TMP_Text StatText(Transform parent, float x, float width)
@@ -1018,7 +1042,7 @@ namespace VRoom
 
         /// <summary>Set by the start screen so the account's project list follows renames and deletions.</summary>
         public Action<string, string> OnProjectRenamed;
-        public Action<string> OnProjectDeleted;
+        public Action<string> OnProjectDeleted;   // the id of the project
 
         void ToggleProjectMenu()
         {
@@ -1039,7 +1063,7 @@ namespace VRoom
             string name = _b.ProjectName;
             Text(body, name, 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 40f);
             Spacer(body, 4f);
-            Btn(body, "Перейменувати", 58f, PanelHi, TextC, () => { CloseAccountMenu(); AskRename(name); }, 22f);
+            Btn(body, "Назва та ID проєкту", 58f, PanelHi, TextC, () => { CloseAccountMenu(); AskRename(name); }, 22f);
             Btn(body, "Видалити проєкт", 58f, PanelHi, Bad, () =>
             {
                 CloseAccountMenu();
@@ -1054,13 +1078,15 @@ namespace VRoom
             var dim = MakeRect("Rename Dialog", Root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             _confirmDialog = dim.gameObject;
             Fill(dim, new Color(0.02f, 0.02f, 0.06f, 0.72f), false);
-            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-320f, -190f), new Vector2(320f, 190f));
+            var card = MakeRect("Card", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -302f), new Vector2(340f, 302f));
             Fill(card, Panel, true);
-            var body = Stack(card, "Body", 16f, new RectOffset(36, 36, 32, 32));
+            var body = Stack(card, "Body", 14f, new RectOffset(36, 36, 28, 28));
             Stretch(body);
-            Text(body, "Нова назва проєкту", 36f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 54f);
+            Text(body, "Назва та ID проєкту", 36f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 54f);
             var field = Field(body, "Назва", oldName, 64f, null);
             var error = Text(body, "", 20f, Bad, FontStyles.Normal, TextAlignmentOptions.Left, 26f);
+            ProjectIdBlock(body);
+            var shown = _b.FollowOpenProject();   // the agent may open another project while the window is open
             Action save = () =>
             {
                 string n = (field.text ?? "").Trim();
@@ -1069,7 +1095,9 @@ namespace VRoom
                 {
                     for (int i = 0; i < _b.ProjectCount; i++)
                         if (_b.ProjectNameAt(i) == n) { error.text = "Проєкт з такою назвою вже є."; return; }
-                    _b.RenameProjectAt(_b.CurrentProject, n);
+                    int renamed = shown();
+                    if (renamed < 0) { error.text = "Цього проєкту вже немає у списку."; return; }
+                    _b.RenameProjectAt(renamed, n);
                     OnProjectRenamed?.Invoke(oldName, n);
                 }
 
@@ -1097,9 +1125,10 @@ namespace VRoom
         // After the open project is deleted another one opens; if it was the only one, a fresh "Моя квартира" is made.
         void RemoveCurrentProject(string name)
         {
+            string id = _b.ProjectId;
             _b.DeleteProjectAt(_b.CurrentProject);
             _b.SaveNow();
-            if (OnProjectDeleted != null) { OnProjectDeleted(name); return; }   // the start screen takes over
+            if (OnProjectDeleted != null) { OnProjectDeleted(id); return; }   // the start screen takes over
             if (_b.ProjectCount > 0) _b.OpenProjectAt(0);
             else _b.CreateProjectNamed("Моя квартира");
             ShowToast("Проєкт «" + name + "» видалено.");

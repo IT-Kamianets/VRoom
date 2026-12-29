@@ -23,8 +23,8 @@ namespace VRoom
         // ox, oz, h0: where the first corner is on the ground and which way the first wall runs (changes when a corner is dragged in the 2D plan)
         // what one floor of the apartment is made of; the fields of the first floor lie in the project itself, as before there was a second one
         [System.Serializable] class Level { public List<Wall> walls = new List<Wall>(); public bool closed; public float ox, oz, h0; public List<Inner> inner = new List<Inner>(); public List<RoomLabel> rooms = new List<RoomLabel>(); public List<Piece> furniture = new List<Piece>(); public List<InfraItem> infra = new List<InfraItem>(); public int infraMode; public string infraSig = ""; public bool infraManual; public List<WallFinish> finWalls = new List<WallFinish>(); public int finTurn = 1; public string finFloor = "", finWall = "", finCeiling = ""; public List<RoomFinish> finRooms = new List<RoomFinish>(); }
-        [System.Serializable] class Project : Level { public string name; public bool draft; public bool coachSeen; public string cloudStamp; public string id; public long revision, createdMs; public int floors; public bool hasUpper; public Level upper = new Level(); public Stairs stairs = new Stairs(); }   // id, revision: the project in the account (vroom_projects/{id}) and the revision this computer last saw; cloudStamp: when it was last sent or taken (ApartmentWallBuilder.Cloud.cs); hasUpper, upper, stairs: the second floor and the way to it (ApartmentWallBuilder.Floors.cs)
-        [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; }
+        [System.Serializable] class Project : Level { public string name; public bool draft; public bool coachSeen; public string cloudStamp; public string id; [System.NonSerialized] public string idBefore; public long revision, createdMs; public string cloudUid = "", cloudSig = "", cloudSent = ""; public bool cloudOnly, cloudCopy; public int floors; public bool hasUpper; public Level upper = new Level(); public Stairs stairs = new Stairs(); }   // idBefore: its id in this run before it was joined to an empty project of the account; id, revision: the project in the account (vroom_projects/{id}) and the revision this computer last saw; cloudStamp: when it was last sent or taken; cloudUid: whose copy that is; cloudSig: what the account has (SigOf), cloudSent: what was sent without an answer yet; cloudOnly: listed from the account, its apartment is not downloaded; cloudCopy: made as a copy, so its first save never takes over an empty project with the same name (ApartmentWallBuilder.Cloud.cs); hasUpper, upper, stairs: the second floor and the way to it (ApartmentWallBuilder.Floors.cs)
+        [System.Serializable] class SaveData { public List<Project> projects = new List<Project>(); public int current = -1; public List<GoneProject> deleted = new List<GoneProject>(); }   // deleted: gone here, still to be deleted in the account
         [System.Serializable] class LegacySave { public List<Wall> walls = new List<Wall>(); public bool closed; }
 
         enum Page { Projects, Editor }
@@ -32,7 +32,8 @@ namespace VRoom
         static string SavePath => System.IO.Path.Combine(Application.persistentDataPath, "apartment_projects.json");
         static string LegacyPath => System.IO.Path.Combine(Application.persistentDataPath, "apartment_walls.json");
 
-        readonly List<Project> _projects = new List<Project>();
+        readonly List<Project> _projects = new List<Project>();   // of the signed-in account
+        readonly List<Project> _others = new List<Project>();     // of other accounts used on this computer: kept in the file, never shown, changed or sent until their account signs in
         int _cur = -1;                         // index of the open project, -1 = none
         List<Wall> _walls = new List<Wall>();  // walls of the open project
         bool _closed;                          // is its contour closed
@@ -95,9 +96,17 @@ namespace VRoom
             }
 
             if (!_projectsRead) return;   // the list was not read in this run (Unity reloaded the scripts while playing): an empty list must never replace the file
+            WriteProjects(true);
+            if (_cur >= 0 && _cur < _projects.Count) CloudQueue(_projects[_cur]);   // the account has every change too
+        }
+
+        // Writes the list to the file; the open project as it is on the scene (store) or as it was stored last.
+        void WriteProjects(bool store = false)
+        {
+            if (!_projectsRead) return;
             try
             {
-                if (_cur >= 0 && _cur < _projects.Count) StoreOpenProject();
+                if (store && _cur >= 0 && _cur < _projects.Count) StoreOpenProject();
                 // an empty draft ("continue without a project") is not written to the file until something is built in it
                 var saved = new List<Project>();
                 int savedCur = -1;
@@ -109,19 +118,24 @@ namespace VRoom
                     saved.Add(_projects[i]);
                 }
 
-                // written next to the file first and swapped in, so a crash in the middle never leaves half of it; the one before stays as .bak
-                string fresh = SavePath + ".new";
-                System.IO.File.WriteAllText(fresh, JsonUtility.ToJson(new SaveData { projects = saved, current = savedCur }));
-                if (System.IO.File.Exists(SavePath)) System.IO.File.Replace(fresh, SavePath, SavePath + ".bak");
-                else System.IO.File.Move(fresh, SavePath);
+                saved.AddRange(_others);
+                WriteFile(new SaveData { projects = saved, current = savedCur, deleted = _gone });
                 SaveFailed = false;
-                if (savedCur >= 0) CloudQueue(saved[savedCur]);   // a copy in the account, for the headset
             }
             catch (System.Exception e)
             {
                 SaveFailed = true;
                 Debug.LogWarning("Не вдалося зберегти проєкти: " + e.Message);
             }
+        }
+
+        // Written next to the file first and swapped in, so a crash in the middle never leaves half of it; the one before stays as .bak.
+        static void WriteFile(SaveData data)
+        {
+            string fresh = SavePath + ".new";
+            System.IO.File.WriteAllText(fresh, JsonUtility.ToJson(data));
+            if (System.IO.File.Exists(SavePath)) System.IO.File.Replace(fresh, SavePath, SavePath + ".bak");
+            else System.IO.File.Move(fresh, SavePath);
         }
 
         /// <summary>The last save did not reach the disk: what was changed is only on the screen.</summary>
@@ -136,7 +150,18 @@ namespace VRoom
                 if (System.IO.File.Exists(SavePath))
                 {
                     var data = JsonUtility.FromJson<SaveData>(System.IO.File.ReadAllText(SavePath));
-                    if (data != null && data.projects != null) { _projects.AddRange(data.projects); _cur = data.current; }
+                    if (data != null && data.projects != null)
+                    {
+                        for (int i = 0; i < data.projects.Count; i++)
+                        {
+                            var project = data.projects[i];
+                            if (OfOtherAccount(project)) { _others.Add(project); continue; }
+                            if (i == data.current) _cur = _projects.Count;
+                            _projects.Add(project);
+                        }
+                    }
+
+                    if (data != null && data.deleted != null) foreach (var gone in data.deleted) { _gone.Add(gone); DeletedHere.Add(gone.id); }
                 }
                 else if (System.IO.File.Exists(LegacyPath))
                 {
@@ -252,7 +277,7 @@ namespace VRoom
                 if (System.IO.File.Exists(SavePath))
                 {
                     var data = JsonUtility.FromJson<SaveData>(System.IO.File.ReadAllText(SavePath));
-                    if (data?.projects != null) foreach (var p in data.projects) names.Add(p.name);
+                    if (data?.projects != null) foreach (var p in data.projects) if (!OfOtherAccount(p)) names.Add(p.name);
                 }
             }
             catch (System.Exception) { }
@@ -309,6 +334,7 @@ namespace VRoom
                 ClearFurniture();
             }
             else if (index < _cur) _cur--;
+            CloudDelete(_projects[index]);   // before the list is saved below
             _projects.RemoveAt(index);
             _confirmDelete = -1;
             _error = false;
@@ -601,6 +627,7 @@ namespace VRoom
             CreateBackdrop();
             if (VrMode) return;   // VRViewer picks what to build: the demo apartment or a project from the cloud
             BeginToolInput();
+            CloudBegin();
             Load();
         }
 
@@ -667,6 +694,7 @@ namespace VRoom
             _pending = null;
             action?.Invoke();
             UpdateTools();   // after the queued action: what a click queues now runs in the next frame
+            CloudTick();
         }
 
         void ShowProjects() { Save(); _page = Page.Projects; _confirmDelete = -1; _message = ""; }

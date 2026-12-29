@@ -21,6 +21,8 @@ namespace VRoom
         public long updatedAt;         // ms since 1970-01-01 UTC
         public string updatedBy;
         public string app;
+        public string visibility;      // "link": everyone who has the id may read the project; anything else: only its owner (and the viewers of its listing)
+        public bool Shared => visibility == "link";
         public string updateTime;      // Firestore's own stamp of the document: the precondition of the next save
     }
 
@@ -97,9 +99,11 @@ namespace VRoom
         /// <summary>
         /// Saves the scene as revision <c>openedRevision + 1</c>, only if the project still has the revision it had when it was
         /// opened. Returns the saved state (new revision, time), or null when the other app saved in between (the caller reloads).
+        /// The save belongs to one account (<paramref name="uid"/>, or the one signed in at the start): it fails when another one signs in before it is sent.
         /// </summary>
-        public static async Task<RemoteProject> SaveAsync(string id, string name, JObject scene, long openedRevision)
+        public static async Task<RemoteProject> SaveAsync(string id, string name, JObject scene, long openedRevision, string uid = null)
         {
+            uid = uid ?? Uid;
             var current = await GetAsync(id);
             if (current != null && current.revision != openedRevision) return null;
 
@@ -111,14 +115,14 @@ namespace VRoom
                 ["scene"] = scene,
                 ["revision"] = revision,
                 ["updatedAt"] = now,
-                ["updatedBy"] = Uid,
+                ["updatedBy"] = uid,
                 ["app"] = AppName,
             };
             var fields = new List<string> { "name", "scene", "revision", "updatedAt", "updatedBy", "app" };
             string precondition;
             if (current == null)
             {
-                data["ownerUid"] = Uid;
+                data["ownerUid"] = uid;
                 data["listingId"] = JValue.CreateNull();
                 data["createdAt"] = now;
                 fields.AddRange(new[] { "ownerUid", "listingId", "createdAt" });
@@ -134,14 +138,21 @@ namespace VRoom
             var url = Root + "/" + Collection + "/" + Uri.EscapeDataString(id) + "?" + mask + "&" + precondition;
             try
             {
-                await Send("PATCH", url, new JObject { ["fields"] = ToFields(data) });
+                await Send("PATCH", url, new JObject { ["fields"] = ToFields(data) }, uid);
             }
             catch (FirebaseException e) when (e.Status == 409 || e.Status == 400 && e.Message.IndexOf("precondition", StringComparison.OrdinalIgnoreCase) >= 0 || e.Status == 412)
             {
                 return null;
             }
 
-            return new RemoteProject { id = id, name = name, ownerUid = current?.ownerUid ?? Uid, revision = revision, updatedAt = now, updatedBy = Uid, app = AppName };
+            return new RemoteProject { id = id, name = name, ownerUid = current?.ownerUid ?? uid, revision = revision, updatedAt = now, updatedBy = uid, app = AppName };
+        }
+
+        /// <summary>Lets everyone who has the id read the project, or only its owner again. The apartment and its revision stay as they are.</summary>
+        public static async Task SetSharedAsync(string id, bool shared)
+        {
+            var url = Root + "/" + Collection + "/" + Uri.EscapeDataString(id) + "?updateMask.fieldPaths=visibility&currentDocument.exists=true";
+            await Send("PATCH", url, new JObject { ["fields"] = ToFields(new JObject { ["visibility"] = shared ? "link" : "private" }) });
         }
 
         public static async Task DeleteAsync(string id)
@@ -235,6 +246,7 @@ namespace VRoom
                 updatedAt = data["updatedAt"] == null || data["updatedAt"].Type == JTokenType.Null ? 0 : (long)data["updatedAt"],
                 updatedBy = (string)data["updatedBy"],
                 app = (string)data["app"],
+                visibility = (string)data["visibility"],
                 updateTime = (string)doc["updateTime"],
             };
         }
@@ -294,10 +306,11 @@ namespace VRoom
 
         // ---------------------------------------------------------------- transport
 
-        static async Task<JToken> Send(string method, string url, JObject body = null)
+        static async Task<JToken> Send(string method, string url, JObject body = null, string uid = null)
         {
             var token = await EngineFirebase.Current.Auth.GetIdTokenAsync();
-            var request = new UnityWebRequest(url, method) { downloadHandler = new DownloadHandlerBuffer() };
+            if (uid != null && Uid != uid) throw new InvalidOperationException("Запит належить акаунту, з якого вже вийшли.");
+            var request = new UnityWebRequest(url, method) { downloadHandler = new DownloadHandlerBuffer(), timeout = 60 };   // a connection that died must not hold up the next save for ever
             if (body != null)
             {
                 request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body.ToString(Newtonsoft.Json.Formatting.None)));

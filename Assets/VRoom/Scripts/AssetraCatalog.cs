@@ -73,7 +73,7 @@ namespace VRoom
             var values = array?.arrayValue?.values;
             if (values == null) return "";
             var parts = new List<string>();
-            foreach (var value in values) if (!string.IsNullOrEmpty(value?.stringValue)) parts.Add(value.stringValue);
+            foreach (var value in values) if (!string.IsNullOrEmpty(value?.stringValue) && !value.stringValue.StartsWith("coffee:", StringComparison.Ordinal)) parts.Add(value.stringValue);   // "coffee:…" says to the coffee shop game what the model is, not to people
             return string.Join(", ", parts);
         }
 

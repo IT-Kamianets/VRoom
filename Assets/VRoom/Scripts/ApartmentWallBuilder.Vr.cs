@@ -77,7 +77,7 @@ namespace VRoom
         // Before another project is built: the changes of this one go to the account, nothing stays in the hand.
         void ClearFurnitureTools()
         {
-            if (_cloudPending) CloudSend();
+            foreach (var job in _cloudJobs.Values) job.due = 0f;
             UiEndDoorPick();
             if (_carry != null) EndCarry(false);
             _selFurniture = null;

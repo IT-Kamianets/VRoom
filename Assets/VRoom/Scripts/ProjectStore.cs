@@ -45,6 +45,7 @@ namespace VRoom
             Items.Clear();
             foreach (var project in remote)
             {
+                if (ApartmentWallBuilder.IsDeletedHere(project.id)) continue;   // its deletion is on the way
                 Items.Add(new ProjectInfo { id = project.id, name = project.name, createdAt = VroomCloud.IsoOf(project.createdAt) });
             }
 
@@ -74,29 +75,22 @@ namespace VRoom
             return project;
         }
 
-        /// <summary>Renames the account's project with this name; a project made in the editor (not in the account yet) is added under its new name, so the chat sees it.</summary>
+        /// <summary>The new name in the list; the account's project itself takes it from the editor, which sends it at once.</summary>
         public async Task RenameByNameAsync(string oldName, string newName)
         {
             newName = (newName ?? "").Trim();
             if (newName.Length == 0) return;
             if (newName.Length > MaxNameLength) newName = newName.Substring(0, MaxNameLength);
             var project = Items.Find(p => p.name == oldName);
-            if (project == null)
-            {
-                if (Items.Exists(p => p.name == newName)) return;
-                await CreateAsync(newName);
-                return;
-            }
-
+            if (project == null) return;
             project.name = newName;
-            await SaveLegacyAsync();   // the account's project takes the name from the editor's next save
+            await SaveLegacyAsync();
         }
 
-        public async Task DeleteByNameAsync(string name)
+        /// <summary>Takes a project out of the list; the editor deletes the project itself (ApartmentWallBuilder.Cloud.cs).</summary>
+        public async Task ForgetAsync(string id)
         {
-            var project = Items.Find(p => p.name == name);
-            if (project == null) return;
-            await DeleteAsync(project.id);
+            if (Items.RemoveAll(p => p.id == id) > 0) await SaveLegacyAsync();
         }
 
         public async Task DeleteAsync(string id)

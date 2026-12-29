@@ -21,6 +21,8 @@ namespace VRoom
         public long updatedAt;         // ms since 1970-01-01 UTC
         public string updatedBy;
         public string app;
+        public string visibility;      // "link": everyone who has the id may read the project; anything else: only its owner (and the viewers of its listing)
+        public bool Shared => visibility == "link";
         public string updateTime;      // Firestore's own stamp of the document: the precondition of the next save
     }
 
@@ -144,6 +146,13 @@ namespace VRoom
             return new RemoteProject { id = id, name = name, ownerUid = current?.ownerUid ?? Uid, revision = revision, updatedAt = now, updatedBy = Uid, app = AppName };
         }
 
+        /// <summary>Lets everyone who has the id read the project, or only its owner again. The apartment and its revision stay as they are.</summary>
+        public static async Task SetSharedAsync(string id, bool shared)
+        {
+            var url = Root + "/" + Collection + "/" + Uri.EscapeDataString(id) + "?updateMask.fieldPaths=visibility&currentDocument.exists=true";
+            await Send("PATCH", url, new JObject { ["fields"] = ToFields(new JObject { ["visibility"] = shared ? "link" : "private" }) });
+        }
+
         public static async Task DeleteAsync(string id)
         {
             try
@@ -235,6 +244,7 @@ namespace VRoom
                 updatedAt = data["updatedAt"] == null || data["updatedAt"].Type == JTokenType.Null ? 0 : (long)data["updatedAt"],
                 updatedBy = (string)data["updatedBy"],
                 app = (string)data["app"],
+                visibility = (string)data["visibility"],
                 updateTime = (string)doc["updateTime"],
             };
         }
@@ -297,7 +307,7 @@ namespace VRoom
         static async Task<JToken> Send(string method, string url, JObject body = null)
         {
             var token = await EngineFirebase.Current.Auth.GetIdTokenAsync();
-            var request = new UnityWebRequest(url, method) { downloadHandler = new DownloadHandlerBuffer() };
+            var request = new UnityWebRequest(url, method) { downloadHandler = new DownloadHandlerBuffer(), timeout = 60 };   // a connection that died must not hold up the next save for ever
             if (body != null)
             {
                 request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body.ToString(Newtonsoft.Json.Formatting.None)));

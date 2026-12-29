@@ -84,6 +84,8 @@ service cloud.firestore {
       allow get: if superUser()
         || resource == null
         || projectOwner(resource.data)
+        // Shared by its id: everyone who has the id may read it, without an account too. Nobody can list such projects.
+        || resource.data.get('visibility', 'private') == 'link'
         || listingViewer(resource.data.get('listingId', null));
 
       // Lists: super accounts see everything, players list their own (where ownerUid == uid).

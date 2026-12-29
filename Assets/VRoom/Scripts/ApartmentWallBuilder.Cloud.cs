@@ -175,6 +175,12 @@ namespace VRoom
         {
             if (project == null || VrMode && !_vrCloud || !CloudReady || _cloudStopped || _cloudEnded || !CloudHasContent(project) || !CloudMine(project)) return;
             string id = EnsureId(project);
+            if (string.IsNullOrEmpty(project.cloudUid) && project.revision == 0)
+            {
+                project.cloudUid = VroomCloud.Uid;   // noted before anything is sent: when that fails, the next account on this computer does not take the project for its own
+                WriteProjects();
+            }
+
             if (!_cloudJobs.TryGetValue(id, out var job)) _cloudJobs[id] = job = new CloudJob();
             job.project = project;
             job.due = Now + (delay >= 0f ? delay : _vrLive ? LiveDelay : CloudDelay);
@@ -353,8 +359,24 @@ namespace VRoom
             _gone.Add(new GoneProject { id = project.id, uid = project.cloudUid });
         }
 
-        /// <summary>True for a project that was deleted on this computer: a list of the account read a moment before may still have it.</summary>
-        public static bool IsDeletedHere(string id) => DeletedHere.Contains(id);
+        static bool _deletedRead;
+
+        /// <summary>True for a project that was deleted on this computer, in an earlier run too: the account's list may still have it.</summary>
+        public static bool IsDeletedHere(string id)
+        {
+            if (!_deletedRead)
+            {
+                _deletedRead = true;   // the start screen asks before there is an editor that reads the file
+                try
+                {
+                    var data = System.IO.File.Exists(SavePath) ? JsonUtility.FromJson<SaveData>(System.IO.File.ReadAllText(SavePath)) : null;
+                    if (data?.deleted != null) foreach (var gone in data.deleted) DeletedHere.Add(gone.id);
+                }
+                catch (Exception) { }   // the editor tells about a file that cannot be read
+            }
+
+            return DeletedHere.Contains(id);
+        }
 
         async Task CloudSend(CloudJob job)
         {
@@ -363,7 +385,7 @@ namespace VRoom
             _cloudSending = project.id;
             try
             {
-                if (project.revision == 0 && string.IsNullOrEmpty(project.cloudSent))
+                if (project.revision == 0 && string.IsNullOrEmpty(project.cloudSent) && !project.cloudCopy)
                 {
                     var found = await CloudFindByName(project);
                     if (found != null)
@@ -373,6 +395,8 @@ namespace VRoom
                         return;
                     }
                 }
+
+                if (_cloudStopped) return;   // the account is being deleted
 
                 if (IsOpen(project)) StoreOpenProject();   // what is on the scene now, not what was queued
                 if (_gone.Exists(g => g.id == project.id)) return;   // deleted meanwhile
@@ -404,7 +428,7 @@ namespace VRoom
             catch (Exception e)
             {
                 job.fails++;
-                if (!_cloudEnded && CloudReady && !_cloudJobs.ContainsKey(project.id) && (VrMode || _projects.Contains(project)))
+                if (!_cloudEnded && !_cloudStopped && CloudReady && !_cloudJobs.ContainsKey(project.id) && (VrMode || _projects.Contains(project)))
                 {
                     job.due = Now + CloudRetry[Mathf.Min(job.fails - 1, CloudRetry.Length - 1)];
                     _cloudJobs[project.id] = job;
@@ -476,6 +500,9 @@ namespace VRoom
 
         // ---------------------------------------------------------------- two versions of one project
 
+        // Made on the start screen or in the chat and never built in. One that was cleared later has a newer revision: that is a change like any other.
+        static bool CloudBlank(RemoteProject remote, Project theirs) => remote.revision <= 1 && theirs.walls.Count == 0 && theirs.furniture.Count == 0 && !theirs.hasUpper;
+
         // The account's copy has another revision than the one known here.
         async Task CloudMerge(Project project, RemoteProject remote, string message)
         {
@@ -484,7 +511,7 @@ namespace VRoom
             string mine = SigOf(project), their = theirs?.cloudSig ?? "";
             bool changedHere = string.IsNullOrEmpty(project.cloudSig) ? project.walls.Count > 0 : mine != project.cloudSig;
             bool onlyHere = theirs == null || remote.revision == project.revision && !project.cloudOnly || their == mine || their == project.cloudSig || (project.cloudSent ?? "").Contains(their)
-                            || theirs.walls.Count == 0 && project.walls.Count > 0 && changedHere;
+                            || CloudBlank(remote, theirs) && project.walls.Count > 0 && changedHere;
             if (onlyHere)
             {
                 // the account has what this side sent or knew before: at most the number of the revision moved on
@@ -548,6 +575,7 @@ namespace VRoom
             copy.cloudSig = copy.cloudSent = copy.cloudStamp = "";
             copy.cloudUid = VroomCloud.Uid;
             copy.cloudOnly = false;
+            copy.cloudCopy = true;
             if (VrMode) await VroomCloud.SaveAsync(copy.id, copy.name, ProjectToScene(copy, copy.id, VroomCloud.IsoOf(copy.createdMs)), 0);   // the headset keeps no files
             else
             {
@@ -592,6 +620,25 @@ namespace VRoom
             }
         }
 
+        // Puts a downloaded project of this account into the list. The scene is saved first: a project that is only a name here may
+        // be the open one, and its empty scene must not get into what was downloaded. False when the project is here already with
+        // an apartment of its own: that one stays, and CloudPull compares the two.
+        bool TakeDownloaded(Project project, out int index)
+        {
+            Save();
+            index = _projects.FindIndex(p => p.id == project.id);
+            if (index < 0)
+            {
+                _projects.Add(project);
+                index = _projects.Count - 1;
+                return true;
+            }
+
+            if (!_projects[index].cloudOnly || CloudHasContent(_projects[index])) return false;
+            _projects[index] = project;
+            return true;
+        }
+
         /// <summary>
         /// A project of the account that this computer does not have yet (another computer, the headset or the web editor made
         /// it): downloads it and opens it. False when the account has none with this name.
@@ -606,11 +653,8 @@ namespace VRoom
                     if (item.name != name || IsDeletedHere(item.id)) continue;
                     var project = ProjectOf(await VroomCloud.GetAsync(item.id));
                     if (this == null || project == null) return false;
-                    int index = _projects.FindIndex(p => p.id == item.id);   // it may have been listed here meanwhile
-                    if (index < 0) { _projects.Add(project); index = _projects.Count - 1; }
-                    else if (_projects[index].cloudOnly) _projects[index] = project;
-                    _cloudSkipPull = true;
-                    try { OpenProject(index); }
+                    _cloudSkipPull = TakeDownloaded(project, out int index);
+                    try { OpenProject(index, false); }
                     finally { _cloudSkipPull = false; }
                     return true;
                 }
@@ -736,12 +780,19 @@ namespace VRoom
             CloudTick();
         }
 
-        /// <summary>The account is being deleted: nothing may be sent to it. When that failed, everything goes there again.</summary>
-        public void CloudStop(bool stop)
+        /// <summary>The account is being deleted: nothing more goes to it. Returns when what was on its way has ended too, so it cannot make a project there after the deletion.</summary>
+        public async Task CloudStopAsync()
         {
-            _cloudStopped = stop;
+            _cloudStopped = true;
             _cloudJobs.Clear();
-            if (stop) return;
+            while (_cloudRunning || _farewells > 0) await Task.Yield();   // a request ends within a minute, with an answer or without
+        }
+
+        /// <summary>The account was not deleted: everything goes there again.</summary>
+        public void CloudResume()
+        {
+            _cloudStopped = false;
+            _cloudJobs.Clear();
             foreach (var project in _projects) if (CloudMine(project) && CloudHasContent(project)) { project.cloudSig = ""; CloudQueue(project, 0f); }
         }
 

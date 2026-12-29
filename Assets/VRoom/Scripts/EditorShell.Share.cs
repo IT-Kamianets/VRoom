@@ -47,8 +47,8 @@ namespace VRoom
             void Show()
             {
                 if (access == null) return;   // the window was closed meanwhile
-                access.interactable = shared != null;
-                accessText.text = shared == null ? "Доступ за ID: невідомо, немає зв'язку з акаунтом" : shared.Value ? "Доступ за ID: увімкнено" : "Доступ за ID: вимкнено";
+                access.interactable = true;
+                accessText.text = shared == null ? "Доступ за ID: невідомо. Перевірити ще раз" : shared.Value ? "Доступ за ID: увімкнено" : "Доступ за ID: вимкнено";
                 accessText.color = shared == true ? Good : TextC;
                 note.color = Muted;
                 note.text = shared == null ? "Щоб дати доступ, увійдіть в акаунт і перевірте інтернет."
@@ -59,17 +59,21 @@ namespace VRoom
             async void Read()
             {
                 access.interactable = false;
-                shared = await _b.SharedAsync();
+                accessText.text = "Перевіряємо доступ…";
+                var answer = await _b.SharedAsync(id);
+                if (access == null) return;
+                (id, shared) = answer;
+                label.text = id;
                 Show();
             }
 
             access.onClick.AddListener(async () =>
             {
-                if (shared == null) return;
+                if (shared == null) { Read(); return; }
                 bool on = !shared.Value;
                 access.interactable = false;
                 accessText.text = on ? "Вмикаємо доступ…" : "Вимикаємо доступ…";
-                string problem = await _b.ShareAsync(on);
+                string problem = await _b.ShareAsync(id, on);
                 if (problem == null) shared = on;
                 Show();
                 if (problem == null || note == null) return;

@@ -296,10 +296,10 @@ namespace VRoom
             };
             shell.OnDeleteAccount = async () =>
             {
-                builder.CloudStop(true);   // nothing goes to an account that is being deleted
+                await builder.CloudStopAsync();   // nothing goes to an account that is being deleted
                 var error = bootstrap != null ? await bootstrap.DeleteAccountAsync() : "Немає з'єднання з Firebase.";
                 if (error == null) ReturnToLogin();
-                else builder.CloudStop(false);
+                else builder.CloudResume();
                 return error;
             };
             UpdateWatcher.Begin(font, () => builder.SaveNow());   // keeps checking for a newer build while the editor is open

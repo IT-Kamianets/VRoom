@@ -1094,7 +1094,10 @@ namespace VRoom
                 {
                     for (int i = 0; i < _b.ProjectCount; i++)
                         if (_b.ProjectNameAt(i) == n) { error.text = "Проєкт з такою назвою вже є."; return; }
-                    _b.RenameProjectAt(_b.CurrentProject, n);
+                    int renamed = 0;   // by its name, not simply the open one: the agent may have opened another
+                    while (renamed < _b.ProjectCount && _b.ProjectNameAt(renamed) != oldName) renamed++;
+                    if (renamed == _b.ProjectCount) { error.text = "Цього проєкту вже немає у списку."; return; }
+                    _b.RenameProjectAt(renamed, n);
                     OnProjectRenamed?.Invoke(oldName, n);
                 }
 

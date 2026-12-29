@@ -22,29 +22,35 @@ namespace VRoom
             return match.Success ? match.Value.ToLowerInvariant() : null;
         }
 
-        /// <summary>May everyone with the id open this project? Null when the account cannot tell now.</summary>
-        public async Task<bool?> SharedAsync()
+        /// <summary>
+        /// May everyone with the id open this project? Null when the account cannot tell now. A project that was just made goes to
+        /// the account first, where it may turn out to be an empty one that is already there: then its id is another one.
+        /// </summary>
+        public async Task<(string Id, bool? Shared)> SharedAsync(string id)
         {
-            string id = ProjectId;
-            if (!CloudReady || id.Length == 0) return null;
+            var project = ProjectWithId(id);
+            if (!CloudReady || project == null) return (id, null);
+            if (project.revision == 0) await CloudFlushAsync();
             try
             {
-                var remote = await VroomCloud.GetAsync(id);
-                return remote == null ? (bool?)null : remote.Shared;
+                var remote = await VroomCloud.GetAsync(project.id);
+                return (project.id, remote?.Shared);
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[VRoom] Не вдалося дізнатися про доступ до проєкту: " + e.Message);
-                return null;
+                return (project.id, null);
             }
         }
 
-        /// <summary>Opens the project for everyone with its id, or closes it again. Returns what went wrong, or null.</summary>
-        public async Task<string> ShareAsync(bool on)
+        Project ProjectWithId(string id) => string.IsNullOrEmpty(id) ? null : _projects.Find(p => p.id == id);
+
+        /// <summary>Opens the project with this id (not simply the open one: the agent may have opened another) for everyone who has the id, or closes it again. Returns what went wrong, or null.</summary>
+        public async Task<string> ShareAsync(string id, bool on)
         {
-            if (!Ready) return "Спочатку відкрийте проєкт.";
+            var project = ProjectWithId(id);
+            if (project == null) return "Цього проєкту вже немає у списку. Закрийте вікно й відкрийте його знову.";
             if (!CloudReady) return "Увійдіть в акаунт: за ID відкриваються лише проєкти з акаунта.";
-            var project = _projects[_cur];
             if (project.draft) return "Спочатку дайте проєкту назву і збережіть його.";
             Save();
             CloudQueue(project, 0f);
@@ -90,14 +96,10 @@ namespace VRoom
         {
             var project = ProjectOf(remote);
             if (project == null) return false;
-            int index = _projects.FindIndex(p => p.id == remote.id);
-            bool mine = remote.ownerUid == VroomCloud.Uid;
-            if (mine && index >= 0 && !_projects[index].cloudOnly) { OpenProject(index); return true; }
-            if (mine)
+            if (remote.ownerUid == VroomCloud.Uid)
             {
-                if (index >= 0) _projects[index] = project;
-                else { _projects.Add(project); index = _projects.Count - 1; }
-                OpenProject(index);
+                TakeDownloaded(project, out int index);
+                OpenProject(index, false);
                 return true;
             }
 
@@ -108,6 +110,7 @@ namespace VRoom
             project.revision = 0;
             project.createdMs = VroomCloud.NowMs;
             project.cloudStamp = project.cloudSig = project.cloudSent = "";
+            project.cloudCopy = true;
             project.coachSeen = true;
             _projects.Add(project);
             CloudQueue(project, 0f);

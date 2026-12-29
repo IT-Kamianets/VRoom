@@ -1086,6 +1086,7 @@ namespace VRoom
             var field = Field(body, "Назва", oldName, 64f, null);
             var error = Text(body, "", 20f, Bad, FontStyles.Normal, TextAlignmentOptions.Left, 26f);
             ProjectIdBlock(body);
+            var shown = _b.FollowOpenProject();   // the agent may open another project while the window is open
             Action save = () =>
             {
                 string n = (field.text ?? "").Trim();
@@ -1094,9 +1095,8 @@ namespace VRoom
                 {
                     for (int i = 0; i < _b.ProjectCount; i++)
                         if (_b.ProjectNameAt(i) == n) { error.text = "Проєкт з такою назвою вже є."; return; }
-                    int renamed = 0;   // by its name, not simply the open one: the agent may have opened another
-                    while (renamed < _b.ProjectCount && _b.ProjectNameAt(renamed) != oldName) renamed++;
-                    if (renamed == _b.ProjectCount) { error.text = "Цього проєкту вже немає у списку."; return; }
+                    int renamed = shown();
+                    if (renamed < 0) { error.text = "Цього проєкту вже немає у списку."; return; }
                     _b.RenameProjectAt(renamed, n);
                     OnProjectRenamed?.Invoke(oldName, n);
                 }

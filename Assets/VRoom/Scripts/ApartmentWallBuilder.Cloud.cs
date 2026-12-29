@@ -260,8 +260,9 @@ namespace VRoom
             await CloudFarewell();
             if (this == null || !CloudReady) return;
             List<RemoteProject> mine = null;
+            bool denied = false;
             try { mine = await VroomCloud.ListMineAsync(CloudListLimit); }
-            catch (FirebaseException e) when (e.Status == 400 || e.Status == 403 || e.Status == 404) { Debug.LogWarning("[VRoom] Список проєктів акаунта недоступний: " + e.Message); }   // each project still goes by itself
+            catch (FirebaseException e) when (e.Status == 400 || e.Status == 403 || e.Status == 404) { denied = e.Status == 403; Debug.LogWarning("[VRoom] Список проєктів акаунта недоступний: " + e.Message); }   // each project still goes by itself
             if (this == null || !CloudReady) return;
 
             bool whole = mine != null && mine.Count < CloudListLimit;
@@ -280,7 +281,8 @@ namespace VRoom
                 if (!string.IsNullOrEmpty(project.id) && string.IsNullOrEmpty(project.cloudUid))
                 {
                     // saved by a version that did not note whose copy it is
-                    bool own = listed || !whole || project.revision == 0 || await CloudNotOfOthers(project.id);
+                    if (denied && project.revision > 0) continue;   // the rules let nobody in now, so a refusal would not tell whose it is: it stays without an owner
+                    bool own = listed || project.revision == 0 || await CloudNotOfOthers(project.id);
                     if (this == null || VroomCloud.Uid != uid) return;
                     if (!_projects.Contains(project)) continue;
                     if (!own) CloudPutAside(project);
@@ -381,13 +383,14 @@ namespace VRoom
         async Task CloudSend(CloudJob job)
         {
             var project = job.project;
+            string uid = VroomCloud.Uid;   // the send belongs to this account: when another one signs in meanwhile, it ends (the project is marked in the file and goes later)
             _cloudJobs.Remove(project.id);   // a change made meanwhile queues it again
             _cloudSending = project.id;
             try
             {
                 if (project.revision == 0 && string.IsNullOrEmpty(project.cloudSent) && !project.cloudCopy)
                 {
-                    var found = await CloudFindByName(project);
+                    var found = await CloudFindByName(project, uid);
                     if (found != null)
                     {
                         project.cloudOnly = true;
@@ -396,7 +399,7 @@ namespace VRoom
                     }
                 }
 
-                if (_cloudStopped) return;   // the account is being deleted
+                if (_cloudStopped || VroomCloud.Uid != uid) return;   // the account is being deleted, or another one signed in
 
                 if (IsOpen(project)) StoreOpenProject();   // what is on the scene now, not what was queued
                 if (_gone.Exists(g => g.id == project.id)) return;   // deleted meanwhile
@@ -404,12 +407,12 @@ namespace VRoom
                 if (sig == project.cloudSig) return;   // the account has exactly this
 
                 if (project.createdMs == 0) project.createdMs = VroomCloud.NowMs;
-                project.cloudUid = VroomCloud.Uid;
                 project.cloudSent = string.IsNullOrEmpty(project.cloudSent) ? sig : project.cloudSent.Contains(sig) ? project.cloudSent : project.cloudSent + "," + sig;   // known before the answer: if it never comes, this computer still recognizes its own copy
                 CloudWrite(project);
-                var saved = await VroomCloud.SaveAsync(project.id, project.name, ProjectToScene(project, project.id, VroomCloud.IsoOf(project.createdMs)), project.revision);
+                var saved = await VroomCloud.SaveAsync(project.id, project.name, ProjectToScene(project, project.id, VroomCloud.IsoOf(project.createdMs)), project.revision, uid);
                 if (saved != null)
                 {
+                    project.cloudUid = uid;
                     project.revision = saved.revision;
                     project.cloudStamp = VroomCloud.IsoOf(saved.updatedAt);
                     project.cloudSig = sig;
@@ -421,14 +424,14 @@ namespace VRoom
 
                 if (_cloudEnded) return;   // compared at the next start
                 var remote = await VroomCloud.GetAsync(project.id);
-                if (this == null) return;
+                if (this == null || VroomCloud.Uid != uid) return;
                 if (remote == null) CloudQueue(project, 0f);   // deleted at this very moment
                 else await CloudMerge(project, remote, "Проєкт змінили в іншому місці (окуляри або веб-редактор): відкрито свіжу версію.");
             }
             catch (Exception e)
             {
                 job.fails++;
-                if (!_cloudEnded && !_cloudStopped && CloudReady && !_cloudJobs.ContainsKey(project.id) && (VrMode || _projects.Contains(project)))
+                if (!_cloudEnded && !_cloudStopped && CloudReady && VroomCloud.Uid == uid && !_cloudJobs.ContainsKey(project.id) && (VrMode || _projects.Contains(project)))
                 {
                     job.due = Now + CloudRetry[Mathf.Min(job.fails - 1, CloudRetry.Length - 1)];
                     _cloudJobs[project.id] = job;
@@ -451,7 +454,7 @@ namespace VRoom
 
         // A project that was never sent may already have an empty document there (made on the start screen or in the chat of the
         // site): that document is this project, not a second one with the same name. Returned when it has walls and this one has not.
-        async Task<RemoteProject> CloudFindByName(Project project)
+        async Task<RemoteProject> CloudFindByName(Project project, string uid)
         {
             foreach (var item in await VroomCloud.ListMineAsync(CloudListLimit))
             {
@@ -461,7 +464,9 @@ namespace VRoom
                 var theirs = ProjectOf(remote);
                 if (theirs != null && theirs.walls.Count > 0 && project.walls.Count > 0) continue;   // another apartment with this name
                 if (_projects.Exists(p => p.id == item.id)) continue;
+                if (VroomCloud.Uid != uid || !VrMode && !_projects.Contains(project)) return null;   // another account signed in, or the project was deleted meanwhile: it keeps its id, by which CloudSend sees that
                 if (_cloudJobs.TryGetValue(project.id, out var again)) { _cloudJobs.Remove(project.id); _cloudJobs[item.id] = again; }
+                project.idBefore = project.id;
                 project.id = _cloudSending = item.id;
                 if (theirs != null && theirs.walls.Count > 0) return remote;
                 project.revision = remote.revision;
@@ -478,12 +483,14 @@ namespace VRoom
             if (VrMode) return;
             if (!_cloudEnded) { WriteProjects(); return; }
             Farewells[project.id] = project;
+            if (!string.IsNullOrEmpty(project.idBefore)) Farewells[project.idBefore] = project;   // the next editor may have read the file with that one
             try
             {
                 if (!System.IO.File.Exists(SavePath)) return;
                 var data = JsonUtility.FromJson<SaveData>(System.IO.File.ReadAllText(SavePath));
-                var entry = data?.projects?.Find(p => p.id == project.id);
+                var entry = data?.projects?.Find(p => p.id == project.id) ?? (string.IsNullOrEmpty(project.idBefore) ? null : data?.projects?.Find(p => p.id == project.idBefore));
                 if (entry == null) return;
+                entry.id = project.id;
                 entry.revision = project.revision;
                 entry.cloudStamp = project.cloudStamp;
                 entry.cloudSig = project.cloudSig;
@@ -593,6 +600,8 @@ namespace VRoom
             var project = _projects[index];
             string id = project.id;
             if (string.IsNullOrEmpty(id)) return;   // never sent from here: it goes up as it is
+            long known = project.revision;
+            string uid = VroomCloud.Uid;
 
             _cloudPulling++;
             try
@@ -600,7 +609,8 @@ namespace VRoom
                 await CloudFarewell();
                 if (this == null) return;
                 var remote = await VroomCloud.GetAsync(id);
-                if (this == null || _cur != index || index >= _projects.Count || _projects[index] != project || project.id != id) return;   // another project was opened meanwhile
+                if (this == null || _cur != index || index >= _projects.Count || _projects[index] != project || project.id != id || VroomCloud.Uid != uid) return;   // another project was opened meanwhile
+                if (project.revision != known && (remote == null || remote.revision < project.revision)) return;   // a save that was on its way has ended since: this answer is older than that
                 if (remote == null)
                 {
                     if (project.revision > 0 && _cloudSending != id) { project.cloudSig = ""; CloudQueue(project); }   // deleted elsewhere, but used here
@@ -763,6 +773,13 @@ namespace VRoom
             foreach (var project in _projects)
             {
                 if (string.IsNullOrEmpty(project.id) || !Farewells.TryGetValue(project.id, out var last) || last.cloudUid != project.cloudUid || last.revision < project.revision) continue;
+                if (last.id != project.id)
+                {
+                    if (_projects.Exists(p => p.id == last.id)) continue;
+                    if (_cloudJobs.TryGetValue(project.id, out var waiting)) { _cloudJobs.Remove(project.id); _cloudJobs[last.id] = waiting; }
+                    project.id = last.id;
+                }
+
                 project.revision = last.revision;
                 project.cloudStamp = last.cloudStamp;
                 project.cloudSig = last.cloudSig;

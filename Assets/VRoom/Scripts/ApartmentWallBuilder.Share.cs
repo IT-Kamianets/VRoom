@@ -43,6 +43,17 @@ namespace VRoom
             }
         }
 
+        /// <summary>Remembers the open project; the function tells its number in the list later, when another one may be open, or -1 when it is gone.</summary>
+        public Func<int> FollowOpenProject()
+        {
+            var project = Ready ? _projects[_cur] : null;
+            return () =>
+            {
+                int index = _projects.IndexOf(project);
+                return index >= 0 || string.IsNullOrEmpty(project?.id) ? index : _projects.FindIndex(p => p.id == project.id);   // a newer version from the account has taken its place
+            };
+        }
+
         Project ProjectWithId(string id) => string.IsNullOrEmpty(id) ? null : _projects.Find(p => p.id == id);
 
         /// <summary>Opens the project with this id (not simply the open one: the agent may have opened another) for everyone who has the id, or closes it again. Returns what went wrong, or null.</summary>

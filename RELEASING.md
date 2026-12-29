@@ -11,6 +11,8 @@ Builds/Windows/             Builds/Installer/       releases/latest/download/VRo
 
 `.github/workflows/windows-installer.yml` runs on every push to `master` (changes to `docs/`, `Blender/` and `*.md` are skipped). It builds the Windows player with Unity, packs the installer with Inno Setup and publishes a new release `v0.1.<run number>`, so the download link always gives the latest version. The installer's version is that same number.
 
+The installed game updates itself without asking: while it runs it looks for a newer release, downloads `VRoom-Setup.exe` in the background and starts it silently when the game is closed, so the next start is the new version. On a computer where the game was installed for all users Windows may ask for permission at that moment.
+
 Add these secrets once (GitHub: repository > Settings > Secrets and variables > Actions):
 
 | Secret | What it is |

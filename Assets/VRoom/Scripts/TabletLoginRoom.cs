@@ -99,7 +99,7 @@ namespace VRoom
             BuildLoading();
             BuildLogin();
             BuildStart();
-            CheckForUpdate();
+            UpdateWatcher.Begin();   // a newer build is downloaded quietly and installed when the program is closed
             SetPage(Page.Loading);
         }
 
@@ -108,24 +108,6 @@ namespace VRoom
             if (_entered)
             {
                 return;
-            }
-
-            if (_autoUpdate && !_updating && _modal != null)
-            {
-                _updateCountdown -= Time.unscaledDeltaTime;
-                _modalStatus.color = Muted;
-                _modalStatus.text = "Автоматичне оновлення через " + Mathf.CeilToInt(Mathf.Max(0f, _updateCountdown)) + " с…";
-                if (_updateCountdown <= 0f)
-                {
-                    _autoUpdate = false;
-                    StartUpdate();
-                }
-            }
-
-            if (_update != null && !_updateAsked && _modal == null && _page != Page.Loading)
-            {
-                _updateAsked = true;
-                ShowUpdateModal();
             }
 
             if (bootstrap != null && bootstrap.IsSignedIn)
@@ -302,7 +284,6 @@ namespace VRoom
                 else builder.CloudResume();
                 return error;
             };
-            UpdateWatcher.Begin(font, () => builder.SaveNow());   // keeps checking for a newer build while the editor is open
             FollowAccountProjects(builder);
         }
 
@@ -326,54 +307,6 @@ namespace VRoom
 
                 await System.Threading.Tasks.Task.Delay(8000);
             }
-        }
-
-        // ---------------------------------------------------------------- updates
-
-        private AppUpdater.Info _update;
-        private bool _updateAsked, _updating, _autoUpdate;
-        private float _updateCountdown;
-
-        private async void CheckForUpdate()
-        {
-            if (Application.isEditor)
-            {
-                return;   // the editor always runs the project itself
-            }
-
-            _update = await AppUpdater.CheckAsync();
-        }
-
-        private void ShowUpdateModal()
-        {
-            var card = OpenModal("Доступне оновлення", 400f);
-            Label(card, "Вийшла нова версія VRoom " + _update.Version + " (у вас " + AppUpdater.CurrentVersion + "). Оновлення почнеться автоматично: програма закриється й відкриється знову вже оновленою.", 26f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 48f, 120f, 664f, 130f);
-            var later = MakeButton(card, "Later", 48f, 270f, 320f, 76f, PanelHi, 38f, () => { if (!_updating) { _autoUpdate = false; CloseModal(); } });
-            Label(later.transform, "Пізніше", 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
-            var now = MakeButton(card, "Now", 392f, 270f, 320f, 76f, Accent, 38f, StartUpdate);
-            Label(now.transform, "Оновити зараз", 28f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 0f, 8f, 320f, 60f);
-            _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -360f);
-            _autoUpdate = true;
-            _updateCountdown = 8f;
-        }
-
-        private async void StartUpdate()
-        {
-            if (_updating)
-            {
-                return;
-            }
-
-            _updating = true;
-            _modalStatus.color = Muted;
-            var error = await AppUpdater.InstallAsync(_update, p => { if (_modalStatus != null) _modalStatus.text = "Завантажуємо… " + Mathf.RoundToInt(p * 100f) + "%"; });
-            if (error != null && _modalStatus != null)
-            {
-                _modalStatus.color = Bad;
-                _modalStatus.text = error;
-            }
-
-            _updating = false;
         }
 
         // After signing out or deleting the account: the editor is removed and the sign-in screen comes back.
@@ -698,7 +631,7 @@ namespace VRoom
             if (quitButton)
             {
                 // the cross of a small dialog only closes that dialog (the program is closed by the cross of the main screen)
-                var cross = MakeButton(card, "Quit", 696f, 30f, 48f, 48f, PanelHi, 24f, () => { if (!_updating) CloseModal(); });
+                var cross = MakeButton(card, "Quit", 696f, 30f, 48f, 48f, PanelHi, 24f, CloseModal);
                 var crossIcon = NewRect("Icon", cross.transform);
                 Place(crossIcon, 12f, 12f, 24f, 24f);
                 var crossImage = crossIcon.gameObject.AddComponent<Image>();

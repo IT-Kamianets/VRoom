@@ -701,13 +701,6 @@ namespace VRoom
             }
         }
 
-        /// <summary>The same for whichever editor is open (before an update closes the program).</summary>
-        public static async Task FlushOpenAsync()
-        {
-            var open = FindFirstObjectByType<ApartmentWallBuilder>();
-            if (open != null) await open.CloudFlushAsync();
-        }
-
         static bool _quitReady;
         bool _quitting;
 

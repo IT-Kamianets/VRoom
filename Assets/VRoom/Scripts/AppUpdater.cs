@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -6,15 +8,15 @@ using UnityEngine.Networking;
 namespace VRoom
 {
     /// <summary>
-    /// Looks for a newer VRoom on GitHub (the latest release of the repository) and, when the player agrees, downloads its
-    /// installer and runs it: the installer replaces the installed game in place and starts it again.
+    /// Looks for a newer VRoom on GitHub (the latest release of the repository), downloads its installer in the background
+    /// and runs it without a window: the installer replaces the installed game in place. <see cref="UpdateWatcher"/> says when.
     /// </summary>
     public static class AppUpdater
     {
         const string Repository = "IT-Kamianets/VRoom";
         const string InstallerName = "VRoom-Setup.exe";
 
-        [Serializable] class Asset { public string name; public string browser_download_url; }
+        [Serializable] class Asset { public string name; public string browser_download_url; public long size; public string digest; }
         [Serializable] class Release { public string tag_name; public Asset[] assets; }
 
         /// <summary>The installed build number: written into the build by the pipeline (the editor and local builds fall back to the player version).</summary>
@@ -32,7 +34,11 @@ namespace VRoom
         {
             public string Version;
             public string Url;
+            public long Size;
+            public string Digest;   // "sha256:…", as GitHub gives it
         }
+
+        static string InstallerPath => Path.Combine(Application.temporaryCachePath, InstallerName);
 
         /// <summary>The newer release, or null when this is the latest one (or the check could not be made).</summary>
         public static async Task<Info> CheckAsync()
@@ -54,13 +60,13 @@ namespace VRoom
                     if (!IsNewer(latest, CurrentVersion)) return null;
                     foreach (var asset in release.assets)
                     {
-                        if (asset.name == InstallerName) return new Info { Version = latest, Url = asset.browser_download_url };
+                        if (asset.name == InstallerName) return new Info { Version = latest, Url = asset.browser_download_url, Size = asset.size, Digest = asset.digest };
                     }
                 }
             }
             catch (Exception)
             {
-                // no network or an unexpected answer: just no update offer
+                // no network or an unexpected answer: the next check comes later
             }
 
             return null;
@@ -71,35 +77,64 @@ namespace VRoom
             return Version.TryParse(latest, out var a) && Version.TryParse(current, out var b) && a > b;
         }
 
-        /// <summary>Downloads the installer (reporting progress 0..1), runs it quietly and quits the game so it can be replaced.</summary>
-        public static async Task<string> InstallAsync(Info info, Action<float> progress)
+        /// <summary>Has the installer of this release ready on the disk, downloading it when it is not there yet. False: not this time.</summary>
+        public static async Task<bool> DownloadAsync(Info info)
         {
+            var path = InstallerPath;
+            var part = path + ".part";   // a download that was cut off never looks like an installer
             try
             {
-                var path = System.IO.Path.Combine(Application.temporaryCachePath, InstallerName);
-                if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
+                if (await Task.Run(() => IsWhole(path, info))) return true;   // downloaded in an earlier run
                 using (var request = new UnityWebRequest(info.Url))
                 {
-                    request.downloadHandler = new DownloadHandlerFile(path);
+                    request.downloadHandler = new DownloadHandlerFile(part) { removeFileOnAbort = true };
                     var op = request.SendWebRequest();
-                    while (!op.isDone)
-                    {
-                        progress?.Invoke(op.progress);
-                        await Task.Yield();
-                    }
-
-                    if (request.result != UnityWebRequest.Result.Success) return "Не вдалося завантажити оновлення: " + request.error;
+                    while (!op.isDone) await Task.Yield();
+                    if (request.result != UnityWebRequest.Result.Success) throw new Exception(request.error);
                 }
 
-                await ApartmentWallBuilder.FlushOpenAsync();   // the last changes go to the account first: then the program closes at once
-                System.Diagnostics.Process.Start(path, "/SILENT /CLOSEAPPLICATIONS");
-                Application.Quit();
-                return null;
+                if (!await Task.Run(() => IsWhole(part, info))) throw new Exception("файл завантажився не повністю");
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(part, path);
+                return true;
             }
             catch (Exception exception)
             {
-                return "Не вдалося запустити оновлення: " + exception.Message;
+                Debug.LogWarning("[VRoom] Оновлення " + info.Version + " не завантажено, буде ще спроба: " + exception.Message);
+                return false;
             }
+        }
+
+        static bool IsWhole(string path, Info info)
+        {
+            if (!File.Exists(path) || info.Size > 0 && new FileInfo(path).Length != info.Size) return false;
+            const string Sha = "sha256:";
+            if (string.IsNullOrEmpty(info.Digest) || !info.Digest.StartsWith(Sha)) return info.Size > 0;
+            using (var sha = SHA256.Create())
+            using (var file = File.OpenRead(path))
+                return BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").Equals(info.Digest.Substring(Sha.Length), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Starts the downloaded installer without any window. It waits until this program has closed and does not open it again (see Tools/installer/VRoom.iss).</summary>
+        public static bool Install()
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(InstallerPath, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /QUIETUPDATE=1");
+                return true;
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning("[VRoom] Оновлення не запустилося: " + exception.Message);
+                return false;
+            }
+        }
+
+        /// <summary>The installer of a finished update is not needed any more.</summary>
+        public static void RemoveInstaller()
+        {
+            try { File.Delete(InstallerPath); }
+            catch (Exception) { }   // still open somewhere: the next download replaces it
         }
     }
 }

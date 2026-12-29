@@ -1,159 +1,105 @@
 using System;
-using TMPro;
+using System.Runtime.InteropServices;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace VRoom
 {
     /// <summary>
-    /// While the game runs it checks GitHub for a newer release every few minutes. When one is published, a small notice
-    /// counts down and then installs it by itself (saving the open project first), so the installed game always follows
-    /// the newest build. "Пізніше" postpones it for ten minutes.
+    /// Keeps the installed game on the newest build without asking or showing anything: while the game runs it looks for a
+    /// newer release every few minutes and downloads its installer in the background; the installer runs when the game is
+    /// closed, so the next start is already the new version and nobody is interrupted.
     /// </summary>
     public class UpdateWatcher : MonoBehaviour
     {
-        const float CheckEvery = 300f;
-        const float Countdown = 30f;
-        const float Snooze = 600f;
+        const float CheckEvery = 600f;
+        const string TriedKey = "update.tried", CountKey = "update.tries", TimeKey = "update.time";
+        const int TriesInARow = 2;
+        const long RestHours = 24;
 
         static UpdateWatcher _instance;
 
-        TMP_FontAsset _font;
-        Action _beforeInstall;
         float _nextCheck;
-        bool _checking, _installing;
-        AppUpdater.Info _info;
-        float _deadline;
-        GameObject _banner;
-        TMP_Text _text;
+        bool _busy;
+        AppUpdater.Info _ready;   // its installer is on the disk
 
-        public static void Begin(TMP_FontAsset font, Action beforeInstall)
+        /// <summary>Only the installed Windows game updates itself: the editor runs the project, the headset gets its builds another way.</summary>
+        public static void Begin()
         {
-            if (Application.isEditor) return;   // the editor always runs the project itself
-            if (_instance != null) { _instance._beforeInstall = beforeInstall; return; }
+            if (_instance != null || Application.platform != RuntimePlatform.WindowsPlayer) return;
             var go = new GameObject("UpdateWatcher");
             DontDestroyOnLoad(go);
             _instance = go.AddComponent<UpdateWatcher>();
-            _instance._font = font;
-            _instance._beforeInstall = beforeInstall;
-            _instance._nextCheck = Time.unscaledTime + 20f;
+        }
+
+        void Awake()
+        {
+            if (PlayerPrefs.GetString(TriedKey, "") == AppUpdater.CurrentVersion)   // the last update went well
+            {
+                AppUpdater.RemoveInstaller();
+                PlayerPrefs.DeleteKey(TriedKey);
+                PlayerPrefs.DeleteKey(CountKey);
+                PlayerPrefs.DeleteKey(TimeKey);
+            }
+
+            Application.quitting += InstallNow;
+        }
+
+        void OnDestroy()
+        {
+            Application.quitting -= InstallNow;
         }
 
         void Update()
         {
-            if (_installing) return;
-            if (_info == null)
+            if (!_busy && Time.unscaledTime >= _nextCheck) Look();
+        }
+
+        async void Look()
+        {
+            _busy = true;
+            try
             {
-                if (!_checking && Time.unscaledTime >= _nextCheck) Check();
-                return;
+                var info = await AppUpdater.CheckAsync();
+                if (info != null && info.Version != _ready?.Version)
+                {
+                    _ready = null;   // its installer is being replaced
+                    if (await AppUpdater.DownloadAsync(info)) _ready = info;
+                }
             }
-
-            if (_banner == null) return;
-            var left = _deadline - Time.unscaledTime;
-            _text.text = "Вийшла нова версія VRoom " + _info.Version + ". Автоматичне оновлення через " + Mathf.CeilToInt(Mathf.Max(0f, left)) + " с. Проєкт буде збережено.";
-            if (left <= 0f) Install();
-        }
-
-        async void Check()
-        {
-            _checking = true;
-            var info = await AppUpdater.CheckAsync();
-            _checking = false;
-            _nextCheck = Time.unscaledTime + CheckEvery;
-            if (info == null) return;
-            _info = info;
-            _deadline = Time.unscaledTime + Countdown;
-            BuildBanner();
-        }
-
-        async void Install()
-        {
-            _installing = true;
-            try { _beforeInstall?.Invoke(); } catch (Exception) { }
-            var info = _info;
-            var error = await AppUpdater.InstallAsync(info, p => { if (_text != null) _text.text = "Завантажуємо оновлення… " + Mathf.RoundToInt(p * 100f) + "%"; });
-            if (error != null)
+            finally
             {
-                if (_text != null) _text.text = error;
-                _installing = false;
-                Postpone();
+                _busy = false;
+                _nextCheck = Time.unscaledTime + CheckEvery;
             }
         }
 
-        void Postpone()
+        // The game is closing and everything is saved.
+        void InstallNow()
         {
-            if (_banner != null) Destroy(_banner);
-            _banner = null;
-            _info = null;
-            _nextCheck = Time.unscaledTime + Snooze;
+            if (_ready == null || WindowsIsShuttingDown()) return;   // an installer cut off by the shutdown would leave half a game: it goes next time
+            bool again = PlayerPrefs.GetString(TriedKey, "") == _ready.Version;
+            int tries = again ? PlayerPrefs.GetInt(CountKey, 0) : 0;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (tries >= TriesInARow)
+            {
+                // it does not install (for example, Windows asks for permission and gets a "no"): not at every closing
+                if (long.TryParse(PlayerPrefs.GetString(TimeKey, "0"), out long last) && now - last < RestHours * 3600) return;
+                tries = 0;
+            }
+
+            PlayerPrefs.SetString(TriedKey, _ready.Version);
+            PlayerPrefs.SetInt(CountKey, tries + 1);
+            PlayerPrefs.SetString(TimeKey, now.ToString());
+            PlayerPrefs.Save();
+            AppUpdater.Install();
         }
 
-        void BuildBanner()
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+
+        static bool WindowsIsShuttingDown()
         {
-            var canvasGo = new GameObject("Update Banner", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-            canvasGo.transform.SetParent(transform, false);
-            _banner = canvasGo;
-            var canvas = canvasGo.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 300;
-            var scaler = canvasGo.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
-
-            var card = Rect("Card", canvasGo.transform);
-            card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0f);
-            card.anchoredPosition = new Vector2(0f, 130f);
-            card.sizeDelta = new Vector2(900f, 190f);
-            card.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.078f, 0.133f, 0.98f);
-
-            _text = Label(card, "", 26f, new Color(0.95f, 0.945f, 1f), new Vector2(30f, -24f), new Vector2(840f, 80f), TextAlignmentOptions.TopLeft);
-            MakeButton(card, "Оновити зараз", new Vector2(30f, -120f), new Color(0.573f, 0.412f, 0.937f), Color.white, Install);
-            MakeButton(card, "Пізніше", new Vector2(310f, -120f), new Color(0.122f, 0.114f, 0.2f), new Color(0.95f, 0.945f, 1f), Postpone);
-        }
-
-        static RectTransform Rect(string name, Transform parent)
-        {
-            var go = new GameObject(name, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-            return go.GetComponent<RectTransform>();
-        }
-
-        TMP_Text Label(Transform parent, string text, float size, Color color, Vector2 pos, Vector2 dim, TextAlignmentOptions align)
-        {
-            var rect = Rect("Text", parent);
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
-            rect.anchoredPosition = pos;
-            rect.sizeDelta = dim;
-            var label = rect.gameObject.AddComponent<TextMeshProUGUI>();
-            label.font = _font;
-            label.text = text;
-            label.fontSize = size;
-            label.color = color;
-            label.alignment = align;
-            label.raycastTarget = false;
-            return label;
-        }
-
-        void MakeButton(Transform parent, string text, Vector2 pos, Color fill, Color textColor, Action click)
-        {
-            var rect = Rect(text, parent);
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
-            rect.anchoredPosition = pos;
-            rect.sizeDelta = new Vector2(260f, 52f);
-            var image = rect.gameObject.AddComponent<Image>();
-            image.color = fill;
-            var button = rect.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            var colors = button.colors;
-            colors.normalColor = fill;
-            colors.highlightedColor = Color.Lerp(fill, Color.white, 0.12f);
-            colors.pressedColor = Color.Lerp(fill, Color.black, 0.25f);
-            colors.selectedColor = fill;
-            button.colors = colors;
-            button.onClick.AddListener(() => click());
-            var label = Label(rect, text, 24f, textColor, Vector2.zero, new Vector2(260f, 52f), TextAlignmentOptions.Center);
-            label.fontStyle = FontStyles.Bold;
+            const int ShuttingDown = 0x2000;   // SM_SHUTTINGDOWN
+            return GetSystemMetrics(ShuttingDown) != 0;
         }
     }
 }

@@ -55,6 +55,7 @@ namespace VRoom
         private const string GoogleText = "<size=40>G</size>   Увійти через Google";
         private bool _startBlank;               // "continue without a project"
         private RemoteProject _startShared;   // a project opened by its id
+        private string _startCopyName;        // the name of the copy when it is a template
         private string _startProjectName;   // the name typed in "new project"
         private Button _googleButton;
         private TMP_Text _googleLabel, _loginStatus, _modalStatus;
@@ -154,9 +155,9 @@ namespace VRoom
             SetPage(Page.Start);
             _store = new ProjectStore(EngineFirebase.Current);
             LoadProjects();
-            // the start screen is skipped: the project worked on last time opens at once (the first start still shows it)
+            // the start screen is skipped: the project worked on last time opens at once (a person without projects still sees it)
             string last = PlayerPrefs.GetString(LastProjectKey, "");
-            if (PlayerPrefs.GetInt(ShowStartKey, 0) == 0)
+            if (PlayerPrefs.GetInt(ShowStartKey, 0) == 0 && (last.Length > 0 || ApartmentWallBuilder.SavedProjectNames().Count > 0))
             {
                 _startProjectName = last.Length > 0 ? last : null;   // none remembered yet: the editor opens the latest saved one
                 _startBlank = false;
@@ -255,7 +256,10 @@ namespace VRoom
             shell.StartProjectName = _startProjectName;
             shell.StartBlank = _startBlank;
             shell.StartShared = _startShared;
+            shell.StartCopyName = _startCopyName;
             _startShared = null;
+            _startCopyName = null;
+            shell.OnCopyOpened = name => PlayerPrefs.SetString(LastProjectKey, name);   // the next start opens the copy
             shell.Init(builder, font);
             var accountProjects = _store;
             shell.OnProjectRenamed = async (oldName, newName) =>
@@ -556,9 +560,9 @@ namespace VRoom
             string[] labels = { "Редагуй\nінтер'єри", "Працюй\nу VR", "Зберігай\nу хмарі", "Швидкий\nстарт" };
             for (var i = 0; i < 4; i++)
             {
-                if (_light) SoftShadow(page, 160f + i * 152f, 600f, 138f, 136f, 22f);
+                if (_light) SoftShadow(page, 160f + i * 152f, 548f, 138f, 136f, 22f);
                 var chip = NewRect("Chip " + i, page);
-                Place(chip, 160f + i * 152f, 600f, 138f, 136f);
+                Place(chip, 160f + i * 152f, 548f, 138f, 136f);
                 Rounded(chip, _light ? Panel : PanelHi, 22f);
                 var icon = NewRect("Icon", chip);
                 Place(icon, 41f, 14f, 56f, 56f);
@@ -569,21 +573,22 @@ namespace VRoom
                 Label(chip, labels[i], 20f, Muted, FontStyles.Normal, TextAlignmentOptions.Top, 0f, 78f, 138f, 56f);
             }
 
-            var create = MakeButton(page, "Create", 160f, 770f, 560f, 88f, Accent, 44f, () => OpenCreateModal());
-            Label(create.transform, "+", 52f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 60f, 8f, 60f, 70f);
-            Label(create.transform, "Створити новий проєкт", 26f, Color.white, FontStyles.Bold, TextAlignmentOptions.Left, 130f, 14f, 380f, 60f);
+            var create = MakeButton(page, "Create", 160f, 716f, 560f, 78f, Accent, 39f, () => OpenCreateModal());
+            Label(create.transform, "+", 52f, Color.white, FontStyles.Bold, TextAlignmentOptions.Center, 60f, 3f, 60f, 70f);
+            Label(create.transform, "Створити новий проєкт", 26f, Color.white, FontStyles.Bold, TextAlignmentOptions.Left, 130f, 9f, 380f, 60f);
             create.GetComponentInChildren<TMP_Text>().textWrappingMode = TextWrappingModes.NoWrap;
             var chevron = NewRect("Chevron", create.transform);
-            Place(chevron, 500f, 28f, 32f, 32f);
+            Place(chevron, 500f, 23f, 32f, 32f);
             var chevronImage = chevron.gameObject.AddComponent<Image>();
             chevronImage.sprite = Icon("chevron");
             chevronImage.color = Color.white;
             chevronImage.raycastTarget = false;
 
-            OutlineButton(page, "Open", 160f, 878f, 560f, 88f, "folder", "Відкрити проєкт", () => OpenProjectsModal());
+            OutlineButton(page, "Templates", 160f, 808f, 560f, 78f, "plan", "Готові проєкти", () => OpenTemplatesModal());
+            OutlineButton(page, "Open", 160f, 900f, 560f, 78f, "folder", "Відкрити проєкт", () => OpenProjectsModal());
 
             // "show on start" check box
-            var box = MakeButton(page, "ShowOnStart", 160f, 996f, 36f, 36f, Accent, 9f, null);
+            var box = MakeButton(page, "ShowOnStart", 160f, 1000f, 36f, 36f, Accent, 9f, null);
             box.transition = Selectable.Transition.None;
             var boxFill = box.targetGraphic;
             var mark = NewRect("Mark", box.transform);
@@ -605,14 +610,14 @@ namespace VRoom
                 PlayerPrefs.SetInt(ShowStartKey, PlayerPrefs.GetInt(ShowStartKey, 0) == 1 ? 0 : 1);
                 ApplyBox();
             });
-            Label(page, "Показувати при запуску", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 212f, 996f, 420f, 36f);
+            Label(page, "Показувати при запуску", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 212f, 1000f, 420f, 36f);
 
             Card(page, _light ? 1254f : 1260f, _light ? 908f : 886f, _light ? 608f : 600f, _light ? 111f : 110f, "bulb", "Порада:", "Використовуйте VR для повного занурення у свій простір.", true);
         }
 
         // ---------------------------------------------------------------- dialogs
 
-        private RectTransform OpenModal(string title, float height, bool quitButton = true)
+        private RectTransform OpenModal(string title, float height, bool quitButton = true, float width = 760f)
         {
             CloseModal();
             _modal = NewRect("Dialog", _root).gameObject;
@@ -623,15 +628,15 @@ namespace VRoom
 
             var card = NewRect("Card", dim);
             card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
-            card.sizeDelta = new Vector2(760f, height);
+            card.sizeDelta = new Vector2(width, height);
             card.anchoredPosition = Vector2.zero;
             Rounded(card, Panel, 36f);
             Label(card, title, 44f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 48f, 36f, 664f, 70f);
-            _modalStatus = Label(card, "", 24f, Bad, FontStyles.Bold, TextAlignmentOptions.TopLeft, 48f, height - 110f, 664f, 60f);
+            _modalStatus = Label(card, "", 24f, Bad, FontStyles.Bold, TextAlignmentOptions.TopLeft, 48f, height - 110f, width - 96f, 60f);
             if (quitButton)
             {
                 // the cross of a small dialog only closes that dialog (the program is closed by the cross of the main screen)
-                var cross = MakeButton(card, "Quit", 696f, 30f, 48f, 48f, PanelHi, 24f, CloseModal);
+                var cross = MakeButton(card, "Quit", width - 64f, 30f, 48f, 48f, PanelHi, 24f, CloseModal);
                 var crossIcon = NewRect("Icon", cross.transform);
                 Place(crossIcon, 12f, 12f, 24f, 24f);
                 var crossImage = crossIcon.gameObject.AddComponent<Image>();
@@ -756,18 +761,66 @@ namespace VRoom
             _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -(height - 80f));
         }
 
-        private bool _openingId;
+        // The ready projects: everybody may take one, and it opens as a copy of their own.
+        private void OpenTemplatesModal()
+        {
+            const float cardW = 340f, cardH = 390f, gap = 20f;
+            const int columns = 3;
+            var items = ProjectTemplates.Items;
+            var shown = Mathf.Min(items.Count, ProjectTemplates.MaxShown);
+            var rows = (shown + columns - 1) / columns;
+            var height = 254f + rows * (cardH + gap);
+            var card = OpenModal("Готові проєкти", height, true, 96f + columns * cardW + (columns - 1) * gap);
+            Label(card, "Виберіть квартиру з меблями: відкриється ваша копія, і в ній можна змінити все.", 24f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 48f, 106f, 1060f, 36f);
+            for (var i = 0; i < shown; i++)
+            {
+                var item = items[i];
+                var tile = MakeButton(card, "Template " + i, 48f + i % columns * (cardW + gap), 166f + i / columns * (cardH + gap), cardW, cardH, PanelHi, 24f,
+                    () => OpenFound("Відкриваємо «" + item.title + "»…", () => ProjectTemplates.FindAsync(item), item.title));
+                var frame = NewRect("Picture", tile.transform);
+                Place(frame, 12f, 12f, cardW - 24f, (cardW - 24f) / 1.2f);   // the pictures are 720 x 600
+                Rounded(frame, Hex("ECEFF6"), 16f, false);
+                frame.gameObject.AddComponent<Mask>();
+                ShowPicture(frame, item);
+                Label(tile.transform, item.title, 27f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 18f, 284f, cardW - 36f, 38f);
+                Label(tile.transform, item.about, 20f, Muted, FontStyles.Normal, TextAlignmentOptions.TopLeft, 18f, 324f, cardW - 36f, 54f);
+            }
+
+            _modalStatus.rectTransform.anchoredPosition = new Vector2(48f, -(height - 74f));
+            RefreshTemplates(_modal);
+        }
+
+        // The list of the website may have more templates than this version knows.
+        private async void RefreshTemplates(GameObject modal)
+        {
+            if (await ProjectTemplates.RefreshAsync() && modal != null && modal == _modal && !_opening) OpenTemplatesModal();
+        }
+
+        private async void ShowPicture(RectTransform frame, ProjectTemplates.Item item)
+        {
+            var texture = await ProjectTemplates.PictureAsync(item);
+            if (texture == null || frame == null) return;
+            var rect = NewRect("Image", frame);
+            Stretch(rect);
+            var image = rect.gameObject.AddComponent<RawImage>();
+            image.texture = texture;
+            image.raycastTarget = false;
+        }
+
+        private bool _opening;
 
         // Another person gave the id of their project: it opens here as a copy.
-        private async void OpenById(string text)
+        private void OpenById(string text) => OpenFound("Шукаємо проєкт…", () => ApartmentWallBuilder.FindSharedAsync(text), null);
+
+        private async void OpenFound(string wait, Func<System.Threading.Tasks.Task<(RemoteProject, string)>> find, string copyName)
         {
-            if (_openingId || _modalStatus == null) return;
-            _openingId = true;
+            if (_opening || _modalStatus == null) return;
+            _opening = true;
             var status = _modalStatus;
             status.color = Muted;
-            status.text = "Шукаємо проєкт…";
-            var (project, problem) = await ApartmentWallBuilder.FindSharedAsync(text);
-            _openingId = false;
+            status.text = wait;
+            var (project, problem) = await find();
+            _opening = false;
             if (this == null || status == null || _entered) return;   // the window was closed meanwhile
             if (problem != null)
             {
@@ -777,6 +830,7 @@ namespace VRoom
             }
 
             _startShared = project;
+            _startCopyName = copyName;
             _startProjectName = null;
             _startBlank = false;
             EnterApartment();
@@ -1083,6 +1137,12 @@ namespace VRoom
                     break;
                 case "bolt":
                     lines.Add(new[] { P(56, 90), P(24, 48), P(46, 48), P(38, 6), P(72, 54), P(50, 54), P(56, 90) });
+                    break;
+                case "plan":
+                    lines.Add(new[] { P(10, 14), P(10, 82), P(86, 82), P(86, 14), P(10, 14) });
+                    lines.Add(new[] { P(10, 46), P(34, 46) });
+                    lines.Add(new[] { P(52, 82), P(52, 46), P(68, 46) });
+                    lines.Add(new[] { P(52, 14), P(52, 28) });
                     break;
                 case "folder":
                     lines.Add(new[] { P(8, 20), P(8, 76), P(38, 76), P(46, 64), P(88, 64), P(88, 20), P(8, 20) });

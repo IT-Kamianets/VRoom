@@ -102,19 +102,23 @@ namespace VRoom
             }
         }
 
-        /// <summary>Opens a project found by its id: a project of one's own as it is, somebody else's as a new copy in this account.</summary>
-        public bool OpenShared(RemoteProject remote)
+        /// <summary>
+        /// Opens a project found by its id: a project of one's own as it is, somebody else's as a new copy in this account.
+        /// With a copy name it is a template: everybody gets a copy with this name, its owner too.
+        /// </summary>
+        public bool OpenShared(RemoteProject remote, string copyName = null)
         {
             var project = ProjectOf(remote);
             if (project == null) return false;
-            if (remote.ownerUid == VroomCloud.Uid)
+            bool template = !string.IsNullOrWhiteSpace(copyName);
+            if (!template && remote.ownerUid == VroomCloud.Uid)
             {
                 TakeDownloaded(project, out int index);
                 OpenProject(index, false);
                 return true;
             }
 
-            string name = string.IsNullOrWhiteSpace(project.name) ? "Проєкт за ID" : project.name.Trim();
+            string name = template ? copyName.Trim() : string.IsNullOrWhiteSpace(project.name) ? "Проєкт за ID" : project.name.Trim();
             project.name = name;
             for (int n = 2; _projects.Exists(p => p.name == project.name); n++) project.name = name + " " + n;
             project.id = NewProjectId();
@@ -126,7 +130,7 @@ namespace VRoom
             _projects.Add(project);
             CloudQueue(project, 0f);
             OpenProject(_projects.Count - 1);
-            _message = "Це ваша копія проєкту: зміни в ній не торкнуться оригіналу.";
+            _message = template ? "Готовий проєкт тепер серед ваших: змінюйте його як завгодно." : "Це ваша копія проєкту: зміни в ній не торкнуться оригіналу.";
             _error = false;
             Version++;
             return true;

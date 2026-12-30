@@ -225,7 +225,8 @@ namespace VRoom
                 _firstPageChosen = true;
                 if (StartShared != null)   // found by its id on the start screen
                 {
-                    if (!_b.OpenShared(StartShared)) _b.CreateDraftProject();
+                    if (!_b.OpenShared(StartShared, StartCopyName)) _b.CreateDraftProject();
+                    else if (StartCopyName != null) OnCopyOpened?.Invoke(_b.ProjectName);
                     StartShared = null;
                 }
                 else if (StartBlank) _b.CreateDraftProject();   // "continue without a project"
@@ -299,6 +300,8 @@ namespace VRoom
         /// <summary>The name typed in "new project" on the start screen: that project is created when the editor opens.</summary>
         public string StartProjectName { get; set; }
         public RemoteProject StartShared { get; set; }   // a project opened by its id
+        public string StartCopyName { get; set; }        // the name of the copy when it is a template
+        public Action<string> OnCopyOpened;              // a copy of a template was opened: its name
         public bool StartBlank { get; set; }   // open an empty unsaved project
 
         bool _firstPageChosen;
@@ -1056,7 +1059,7 @@ namespace VRoom
             closer.transition = Selectable.Transition.None;
             closer.onClick.AddListener(CloseAccountMenu);
 
-            var card = MakeRect("Card", catcher, Vector2.zero, Vector2.zero, new Vector2(24f, BottomH + 8f), new Vector2(464f, BottomH + 232f));
+            var card = MakeRect("Card", catcher, Vector2.zero, Vector2.zero, new Vector2(24f, BottomH + 8f), new Vector2(464f, BottomH + 302f));
             Fill(card, Panel, true);
             var body = Stack(card, "Body", 12f, new RectOffset(26, 26, 22, 22));
             Stretch(body);
@@ -1064,6 +1067,7 @@ namespace VRoom
             Text(body, name, 28f, TextC, FontStyles.Bold, TextAlignmentOptions.Left, 40f);
             Spacer(body, 4f);
             Btn(body, "Назва та ID проєкту", 58f, PanelHi, TextC, () => { CloseAccountMenu(); AskRename(name); }, 22f);
+            Btn(body, "Готові проєкти", 58f, PanelHi, TextC, () => { CloseAccountMenu(); OpenTemplates(); }, 22f);
             Btn(body, "Видалити проєкт", 58f, PanelHi, Bad, () =>
             {
                 CloseAccountMenu();

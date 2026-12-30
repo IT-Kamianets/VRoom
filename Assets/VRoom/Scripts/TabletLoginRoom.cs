@@ -264,6 +264,8 @@ namespace VRoom
             var accountProjects = _store;
             shell.OnProjectRenamed = async (oldName, newName) =>
             {
+                // the next start looks for the project by its name: with the old one it would make a new, empty project
+                if (PlayerPrefs.GetString(LastProjectKey, "") == oldName) PlayerPrefs.SetString(LastProjectKey, newName);
                 try { if (accountProjects != null) await accountProjects.RenameByNameAsync(oldName, newName); } catch (Exception) { }
             };
             shell.OnProjectDeleted = async id =>

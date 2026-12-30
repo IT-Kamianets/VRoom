@@ -90,7 +90,7 @@ namespace VRoom
             {
                 var remote = await VroomCloud.GetAsync(id);
                 if (remote == null) return (null, "Проєкту з таким ID немає.");
-                return remote.scene == null ? (null, "Цей проєкт не вдалося прочитати.") : (remote, null);
+                return CanOpen(remote) ? (remote, null) : (null, "Цей проєкт не вдалося прочитати.");
             }
             catch (FirebaseException e) when (e.Status == 403)
             {
@@ -99,6 +99,17 @@ namespace VRoom
             catch (Exception)
             {
                 return (null, "Немає зв'язку з акаунтом. Перевірте інтернет і спробуйте ще раз.");
+            }
+        }
+
+        /// <summary>Is there an apartment in it that <see cref="OpenShared"/> can open? Asked while the person can still choose another project.</summary>
+        public static bool CanOpen(RemoteProject remote)
+        {
+            try { return ProjectOf(remote) != null; }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[VRoom] Не вдалося прочитати проєкт: " + e.Message);
+                return false;
             }
         }
 

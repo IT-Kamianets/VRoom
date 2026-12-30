@@ -119,7 +119,7 @@ namespace VRoom
             try
             {
                 var remote = await VroomCloud.GetAsync(item.id);
-                return remote?.scene == null ? (null, closed) : (remote, null);
+                return ApartmentWallBuilder.CanOpen(remote) ? (remote, null) : (null, closed);
             }
             catch (FirebaseException e) when (e.Status == 403)
             {

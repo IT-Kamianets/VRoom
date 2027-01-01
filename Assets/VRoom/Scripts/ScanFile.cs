@@ -45,6 +45,9 @@ namespace VRoom
         byte[] _glbBin;
         string _folder;
         readonly Dictionary<int, byte[]> _buffers = new Dictionary<int, byte[]>();
+        readonly HashSet<int> _visited = new HashSet<int>();   // nodes
+
+        static ScanException Torn() => new ScanException("Файл обірваний: завантажте його ще раз.");
 
         public static bool IsScanName(string path)
         {
@@ -89,7 +92,7 @@ namespace VRoom
                 long size = BitConverter.ToUInt32(bytes, (int)at);
                 uint kind = BitConverter.ToUInt32(bytes, (int)at + 4);
                 at += 8;
-                if (size < 0 || at + size > bytes.Length) throw new ScanException("Файл обірваний: завантажте його ще раз.");
+                if (at + size > bytes.Length) throw Torn();
                 if (kind == ChunkJson) _json = JObject.Parse(Encoding.UTF8.GetString(bytes, (int)at, (int)size));
                 else if (kind == ChunkBin && _glbBin == null)
                 {
@@ -126,7 +129,13 @@ namespace VRoom
             var scenes = List("scenes");
             var roots = new List<int>();
             if (scenes.Count > 0) foreach (var n in (scenes[(int?)_json["scene"] ?? 0]["nodes"] as JArray) ?? new JArray()) roots.Add((int)n);
-            else for (int i = 0; i < nodes.Count; i++) roots.Add(i);
+            else
+            {
+                var children = new HashSet<int>();
+                foreach (var node in nodes) foreach (var child in (node["children"] as JArray) ?? new JArray()) children.Add((int)child);
+                for (int i = 0; i < nodes.Count; i++) if (!children.Contains(i)) roots.Add(i);
+            }
+
             foreach (int root in roots) Node(nodes, root, Matrix4x4.identity, none, 0);
         }
 
@@ -135,6 +144,7 @@ namespace VRoom
         void Node(JArray nodes, int index, Matrix4x4 parent, int none, int depth)
         {
             if (index < 0 || index >= nodes.Count || depth > 64) return;
+            if (!_visited.Add(index)) throw new ScanException("Файл пошкоджений: його частини посилаються одна на одну.");   // a node has one parent
             var node = nodes[index];
             var world = parent * LocalOf(node);
             if (node["mesh"] != null)
@@ -205,8 +215,9 @@ namespace VRoom
             var accessor = List("accessors")[index];
             count = (int)accessor["count"];
             switch ((string)accessor["type"]) { case "SCALAR": width = 1; break; case "VEC2": width = 2; break; case "VEC3": width = 3; break; case "VEC4": width = 4; break; default: width = 1; break; }
-            var result = new float[checked(count * width)];
-            if (accessor["bufferView"] == null) return result;
+            if (accessor["sparse"] != null) throw new ScanException("Скан записаний способом sparse, VRoom його не відкриває. Експортуйте GLB ще раз.");
+            if (count < 0) throw Torn();
+            if (accessor["bufferView"] == null) return count <= 1 << 24 ? new float[count * width] : throw Torn();   // all zeros
             var view = List("bufferViews")[(int)accessor["bufferView"]];
             var data = Buffered((int?)view["buffer"] ?? 0);
             int kind = (int)accessor["componentType"];
@@ -214,7 +225,8 @@ namespace VRoom
             bool normalized = (bool?)accessor["normalized"] ?? false;
             long start = ((long?)view["byteOffset"] ?? 0) + ((long?)accessor["byteOffset"] ?? 0);
             int stride = (int?)view["byteStride"] ?? size * width;
-            if (count > 0 && start + (long)stride * (count - 1) + size * width > data.Length) throw new ScanException("Файл обірваний: завантажте його ще раз.");
+            if (start < 0 || stride < size * width || count > 0 && start + (long)stride * (count - 1) + size * width > data.Length) throw Torn();
+            var result = new float[checked(count * width)];
             for (int i = 0; i < count; i++)
                 for (int k = 0; k < width; k++)
                 {
@@ -241,7 +253,7 @@ namespace VRoom
             if (_buffers.TryGetValue(index, out var known)) return known;
             string uri = (string)List("buffers")[index]["uri"];
             var data = uri == null ? _glbBin : Bytes(uri);
-            if (data == null) throw new ScanException("Файл обірваний: завантажте його ще раз.");
+            if (data == null) throw Torn();
             return _buffers[index] = data;
         }
 
@@ -250,8 +262,11 @@ namespace VRoom
             if (image["uri"] != null) return Bytes((string)image["uri"]);
             if (image["bufferView"] == null) return null;
             var view = List("bufferViews")[(int)image["bufferView"]];
-            var data = new byte[(int)view["byteLength"]];
-            Buffer.BlockCopy(Buffered((int?)view["buffer"] ?? 0), (int?)view["byteOffset"] ?? 0, data, 0, data.Length);
+            var all = Buffered((int?)view["buffer"] ?? 0);
+            int start = (int?)view["byteOffset"] ?? 0, size = (int)view["byteLength"];
+            if (start < 0 || size < 0 || (long)start + size > all.Length) throw Torn();
+            var data = new byte[size];
+            Buffer.BlockCopy(all, start, data, 0, size);
             return data;
         }
 
@@ -261,7 +276,8 @@ namespace VRoom
             if (uri.StartsWith("data:", StringComparison.Ordinal)) return Convert.FromBase64String(uri.Substring(uri.IndexOf(',') + 1));
             string name = Uri.UnescapeDataString(uri);
             string full = Path.GetFullPath(Path.Combine(_folder, name));
-            if (name.Contains("://") || !full.StartsWith(Path.GetFullPath(_folder), StringComparison.OrdinalIgnoreCase)) throw new ScanException("Скан посилається на файл в іншому місці. Експортуйте його одним файлом GLB.");
+            string folder = Path.GetFullPath(_folder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;   // "room" is not the beginning of "room-old"
+            if (name.Contains("://") || !full.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) throw new ScanException("Скан посилається на файл в іншому місці. Експортуйте його одним файлом GLB.");
             if (!File.Exists(full)) throw new ScanException("Поруч зі сканом немає файлу «" + name + "». Покладіть його в ту саму папку або експортуйте скан одним файлом GLB.");
             return File.ReadAllBytes(full);
         }

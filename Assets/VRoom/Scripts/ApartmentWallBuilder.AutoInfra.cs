@@ -81,6 +81,7 @@ namespace VRoom
         {
             if (!_closed || _gState == null || _rooms.Count == 0) return "Спочатку накресліть замкнений контур і стіни квартири.";
             PushUndo();
+            _infraSeen ??= SeenAlone();
             _infraMode = 1;
             _infraManual = false;
             _infraSig = PlanSignature();
@@ -89,6 +90,7 @@ namespace VRoom
             _infraAdding = null;
             GenerateInfra();
             InfUncoverAll();
+            _infraSeen = null;
             RefreshInfra(true);
             return _infraReport;
         }
@@ -206,11 +208,15 @@ namespace VRoom
 
             _infraSel = -1;
             _infraAdding = null;
+            _infraSeen ??= SeenAlone();
             if (!PlanHasDoorAndWindow())
             {
                 if (_infra.Count == 0 && !first) return;
                 _infra.Clear();
                 _infraManual = false;
+                foreach (var it in _infraSeen ?? new List<InfraItem>())   // what a scan has shown is kept, also when its door or window was not found
+                    InfAdd(it.kind, InfP(it), InfN(it), it.kind == "lamp" ? InfTop() - 0.02f : -1f, it.w);
+                _infraSeen = null;
                 RefreshInfra(true);
                 return;
             }
@@ -225,6 +231,9 @@ namespace VRoom
 
         // The radiators and the lamps that a scan of the room has shown: the first layout of its networks is made around them.
         List<InfraItem> _infraSeen;
+
+        // Without a door or a window the lamps and the radiators of a scan stand alone; laid out networks always have a panel too.
+        List<InfraItem> SeenAlone() => !_infraManual && _infra.Count > 0 && _infra.TrueForAll(i => i.kind == "lamp" || i.kind == "radiator") ? new List<InfraItem>(_infra) : null;
 
         struct InfraSpot { public Vector2 p, n; public bool corner; }
 

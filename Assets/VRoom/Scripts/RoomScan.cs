@@ -205,14 +205,24 @@ namespace VRoom
             if (_ceilingSeen) Height = Mean(low + (ceiling + 0.5f) * step, false) - floorY;
             else
             {
-                // scanned without a ceiling: the walls end where most of their surface ends
-                var tops = new List<(float y, float a)>();
-                for (int k = 0; k < Triangles; k++) if (Mathf.Abs(_n[k].y) < 0.3f) tops.Add((Centre(k).y, _area[k]));
-                tops.Sort((x, y) => x.y.CompareTo(y.y));
+                // scanned without a ceiling: the walls end where most of their surface ends, whether they are of two triangles or of thousands
+                var surface = new float[bins];
+                int points = 0;
+                float part = 0f;
+                Action<Vector3> count = p => points++, add = p => surface[Mathf.Clamp((int)((p.y - low) / step), 0, bins - 1)] += part;
+                for (int k = 0; k < Triangles; k++)
+                {
+                    if (Mathf.Abs(_n[k].y) >= 0.3f) continue;
+                    points = 0;
+                    Spread(k, 0.05f, count);
+                    part = _area[k] / points;
+                    Spread(k, 0.05f, add);
+                }
+
                 float left = side * 0.985f;
                 int at = 0;
-                while (at < tops.Count - 1 && (left -= tops[at].a) > 0f) at++;
-                Height = Mathf.Clamp(tops[at].y - floorY, 2.2f, 4f);
+                while (at < bins - 1 && (left -= surface[at]) > 0f) at++;
+                Height = Mathf.Clamp(low + (at + 0.5f) * step - floorY, 2.2f, 4f);
             }
 
             Height = Mathf.Clamp(Height, 1.8f, 8f);

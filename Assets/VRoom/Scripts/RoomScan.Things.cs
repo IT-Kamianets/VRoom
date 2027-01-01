@@ -693,7 +693,8 @@ namespace VRoom
             {
                 if (level[s] == 0f) continue;
                 int end = s;
-                while (end + 1 < v.n && (level[end + 1] > 0f && Mathf.Abs(level[end + 1] - level[end]) < 0.07f || end + 2 < v.n && level[end + 2] > 0f && Mathf.Abs(level[end + 2] - level[end]) < 0.07f)) end++;
+                bool Goes(int i) => i < v.n && level[i] > 0f && Mathf.Abs(level[i] - level[end]) < 0.07f;
+                while (Goes(end + 1) || Goes(end + 2)) end += Goes(end + 1) ? 1 : 2;   // over a gap of one column
                 var t = new Thing { wall = wall, from = s * Step, to = Mathf.Min(w.length, (end + 1) * Step), height = Middle(Enumerable.Range(s, end - s + 1).Where(i => level[i] > 0f).Select(i => level[i])) };
                 int count = end - s + 1, deep = d1;
                 for (; deep < v.deep; deep++)

@@ -155,8 +155,8 @@ namespace VRoom
             foreach (var m in scan.Mirrors) wishes.Add(new ScanWish { name = "дзеркало", word = "дзеркал", letters = 1, width = m.to - m.from, height = m.top - m.bottom, bottom = m.bottom, mirror = m });
             if (wishes.Count == 0) return result;
 
-            int project = _cur, floor = _floorIndex;
-            bool Left() => this == null || project != _cur || floor != _floorIndex;
+            int project = _cur, floor = _floorIndex, token = _set.token;
+            bool Left() => this == null || project != _cur || floor != _floorIndex || token != _set.token;   // the token changes when everything is erased
             try { if (_remoteCatalog == null) _remoteCatalog = await AssetraCatalog.LoadAsync(); }
             catch (Exception e) { Debug.LogWarning("VRoom scan: the catalog did not open: " + e.Message); result.Offline = true; return result; }
 

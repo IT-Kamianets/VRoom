@@ -218,8 +218,13 @@ namespace VRoom
             _infraManual = false;
             GenerateInfra();
             InfUncoverAll();
+            if (_infraSeen != null && _infraSeen.Count > 0) _infraManual = true;   // a changed plan does not send them back to the usual places
+            _infraSeen = null;
             RefreshInfra(true);
         }
+
+        // The radiators and the lamps that a scan of the room has shown: the first layout of its networks is made around them.
+        List<InfraItem> _infraSeen;
 
         struct InfraSpot { public Vector2 p, n; public bool corner; }
 
@@ -497,9 +502,23 @@ namespace VRoom
                 }
             }
 
-            pts.Add(V3(new Vector2(end.x, cur.y), h));
+            // in a room with a corner cut out of it one of the two ways leads across the corner, outside the walls
+            Vector2 turn = new Vector2(end.x, cur.y), other = new Vector2(cur.x, end.y);
+            if ((InfOutside(cur, turn) || InfOutside(turn, end)) && !InfOutside(cur, other) && !InfOutside(other, end)) turn = other;
+            pts.Add(V3(turn, h));
             pts.Add(V3(end, h));
             return pts;
+        }
+
+        // does a line of the plan leave the outer walls?
+        bool InfOutside(Vector2 a, Vector2 b)
+        {
+            if (!_closed || _walls.Count < 3) return false;
+            var contour = new List<Vector2>(Points());
+            contour.RemoveAt(contour.Count - 1);
+            int n = Mathf.CeilToInt(Vector2.Distance(a, b) / 0.25f);
+            for (int i = 1; i < n; i++) if (!InsidePolygon(Vector2.Lerp(a, b, (float)i / n), contour)) return true;
+            return false;
         }
 
         // the corner of the two possible ones that lies nearer to the walls of the room, so pipes run along the walls
@@ -690,11 +709,19 @@ namespace VRoom
 
             // ---- the radiators: under every window of a heated room; their places are known first, so nothing else is put behind them
             var rads = new List<(int room, Vector2 p, Vector2 n, float w, float h)>();
+            var seen = _infraSeen ?? new List<InfraItem>();
+            foreach (var it in seen)
+            {
+                int r = it.kind == "radiator" ? RoomNearWall(InfP(it), InfN(it)) : -1;
+                if (r >= 0) rads.Add((r, InfP(it), InfN(it), it.w, -1f));
+            }
+
+            int seenRads = rads.Count;
             for (int di = 0; di < doors.Count; di++)
             {
                 var d = doors[di];
                 int r = InfWindowRoom(d, out var inward);
-                if (r < 0) continue;
+                if (r < 0 || rads.FindIndex(0, seenRads, q => q.room == r) >= 0) continue;
                 float width = Mathf.Clamp(d.width * 0.75f, 0.5f, 1.6f);
                 var across = new Vector2(-inward.y, inward.x) * (width * 0.5f);
                 var front = d.mid + inward * 0.25f;
@@ -711,7 +738,7 @@ namespace VRoom
 
                 // a window down to the floor: the radiator stands beside it, not across the glass
                 var win = d;
-                if (Pick(r, out var beside, s => Vector2.Dot(s.n, inward) < 0.9f || InfDWin(s.p) < 0.42f || !InfFree(s.p, 0.5f, 0f) ? NEG : -DistanceToSegment(s.p, win.a, win.b)))
+                if (Pick(r, out var beside, s => Vector2.Dot(s.n, inward) < 0.9f || InfDWin(s.p) < 0.42f || !InfFree(s.p, 0.5f, 0f) || OnRadiator(s.p, 0.35f) ? NEG : -DistanceToSegment(s.p, win.a, win.b)))   // two low windows do not share a place
                     rads.Add((r, beside.p, beside.n, 0.6f, -1f));
                 else rads.Add((r, d.mid + inward * 0.14f, inward, width, -1f));
             }
@@ -765,7 +792,12 @@ namespace VRoom
             }
 
             var lamp = new Vector2[nr];
-            for (int r = 0; r < nr; r++) lamp[r] = _floorIndex == 0 ? OffStairs(_rooms[r].point, r) : _rooms[r].point;   // no lamp hangs in the stairwell
+            for (int r = 0; r < nr; r++)
+            {
+                int known = seen.FindIndex(it => it.kind == "lamp" && RoomAtPoint(InfP(it)) == r);
+                lamp[r] = known >= 0 ? InfP(seen[known]) : _floorIndex == 0 ? OffStairs(_rooms[r].point, r) : _rooms[r].point;   // no lamp hangs in the stairwell
+            }
+
             var gasAvoid = new List<Vector2>();
 
             // ============================================================ water: a riser in every wet room, the points around it
@@ -935,6 +967,12 @@ namespace VRoom
                 {
                     InfAdd("lamp", lamp[r], Vector2.zero, top - 0.02f);
                     nLamps++;
+                    foreach (var it in seen)
+                    {
+                        if (it.kind != "lamp" || InfP(it) == lamp[r] || RoomAtPoint(InfP(it)) != r) continue;
+                        InfAdd("lamp", InfP(it), Vector2.zero, top - 0.02f);
+                        nLamps++;
+                    }
 
                     // the switch: by the door, on the side of the handle (for a bathroom and a balcony: outside it)
                     var toPanel = InfChain(r, panelRoom);
@@ -1478,12 +1516,42 @@ namespace VRoom
                 if (r >= 0 && !lampOfRoom.ContainsKey(r)) lampOfRoom[r] = it;
             }
 
-            // where the cable of a point of a room comes from: the lamp of that room, else the panel through the doors
-            bool Feed(int r, out Vector2 start, out List<(int door, int room)> chain)
+            // where a room has many lamps the cable goes on from one to the next one that is nearest
+            var lampBefore = new Dictionary<InfraItem, InfraItem>();
+            foreach (var pair in lampOfRoom)
+            {
+                var lit = new List<InfraItem> { pair.Value };
+                var left = _infra.FindAll(i => i.kind == "lamp" && i != pair.Value && InfRoomOf(i) == pair.Key);
+                while (left.Count > 0)
+                {
+                    InfraItem from = null, to = null;
+                    float least = float.MaxValue;
+                    foreach (var a in lit)
+                        foreach (var b in left)
+                        {
+                            float d = Vector2.Distance(InfP(a), InfP(b));
+                            if (d < least) { least = d; from = a; to = b; }
+                        }
+
+                    lampBefore[to] = from;
+                    lit.Add(to);
+                    left.Remove(to);
+                }
+            }
+
+            // where the cable of a point of a room comes from: the nearest lamp of that room, else the panel through the doors
+            bool Feed(int r, Vector2 to, out Vector2 start, out List<(int door, int room)> chain)
             {
                 start = Vector2.zero;
                 chain = null;
-                if (lampOfRoom.TryGetValue(r, out var lamp)) { start = InfP(lamp); return true; }
+                if (lampOfRoom.TryGetValue(r, out var lamp))
+                {
+                    start = InfP(lamp);
+                    foreach (var it in lampBefore.Keys) if (InfRoomOf(it) == r && Vector2.Distance(InfP(it), to) < Vector2.Distance(start, to)) start = InfP(it);
+                    return true;
+                }
+
+
                 if (panel == null) return false;
                 chain = InfChain(panelRoom, r);
                 start = InfP(panel);
@@ -1515,7 +1583,7 @@ namespace VRoom
                     case "lamp":
                         CeilingLamp(V3(p, InfLampH(it)));
                         if (panel == null || room < 0) break;
-                        if (lampOfRoom.TryGetValue(room, out var first) && first != it) { InfDraw(E, 0.035f, InfPoly(InfP(first), null, p, Ceil)); break; }
+                        if (lampBefore.TryGetValue(it, out var before)) { InfDraw(E, 0.035f, InfPoly(InfP(before), null, p, Ceil)); break; }
                         if (room == panelRoom) break;   // drawn from the panel
                         var chain = InfChain(panelRoom, room);
                         if (chain == null || chain.Count == 0) break;
@@ -1526,7 +1594,7 @@ namespace VRoom
                     case "switch":
                     case "socket":
                         WallFitting(it.kind, E, V3(p, it.h), n, it.gang);
-                        if (room >= 0 && Feed(room, out var start, out var ch))
+                        if (room >= 0 && Feed(room, p, out var start, out var ch))
                         {
                             var feed = InfPoly(start, ch, p, Ceil);
                             feed.Add(V3(p, it.h));

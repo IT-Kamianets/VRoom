@@ -1809,9 +1809,9 @@ namespace VRoom
         const float RemoteWindowClear = 0.3f;
         const float RemoteTallPiece = 0.9f;
 
-        static Vector2[] OpeningZone(InfraDoor d, float depth)
+        static Vector2[] OpeningZone(InfraDoor d, float depth, float beside = 0.1f)
         {
-            var along = d.dir * (d.width * 0.5f + 0.1f);
+            var along = d.dir * (d.width * 0.5f + beside);
             var across = d.n * depth;
             return new[] { d.mid - along - across, d.mid + along - across, d.mid + along + across, d.mid - along + across };
         }
@@ -1822,7 +1822,7 @@ namespace VRoom
         /// <summary>What to do when the best place is in the way of a door or a window: 0 ask the user first, 1 stand there, 2 never (take another place).</summary>
         public int RemoteOpenings;
 
-        bool ClearOfOpenings(GameObject piece, out string reason)
+        bool ClearOfOpenings(GameObject piece, out string reason, float beside = 0.1f, bool swing = false)
         {
             reason = "";
             if (_ignoreOpenings) return true;
@@ -1834,9 +1834,9 @@ namespace VRoom
             {
                 if (!d.window)
                 {
-                    if (Overlap(area, OpeningZone(d, RemoteDoorClear))) { reason = "там відчиняються двері."; return false; }
+                    if (Overlap(area, OpeningZone(d, swing ? Mathf.Max(RemoteDoorClear, d.width + 0.05f) : RemoteDoorClear, beside))) { reason = "там відчиняються двері."; return false; }
                 }
-                else if (tall && Overlap(area, OpeningZone(d, RemoteWindowClear))) { reason = "там вікно, а меблі високі."; return false; }
+                else if (tall && Overlap(area, OpeningZone(d, RemoteWindowClear, beside))) { reason = "там вікно, а меблі високі."; return false; }
             }
 
             return true;

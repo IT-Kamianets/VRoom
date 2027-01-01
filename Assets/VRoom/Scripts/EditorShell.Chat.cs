@@ -470,10 +470,11 @@ namespace VRoom
             if (!_b.Ready)
             {
                 Text(_leftBody, "Спочатку відкрийте проєкт.", 22f, Muted, FontStyles.Normal, TextAlignmentOptions.Left, 56f);
+                ChatBuildScanStart();
                 return;
             }
 
-            if (_chatProject != _b.ProjectName)
+            if (_chatProject != _b.ProjectName && !_scanBusy)   // a scan that is being worked on brings its two messages along
             {
                 // another apartment: a fresh conversation
                 _chatProject = _b.ProjectName;
@@ -519,7 +520,7 @@ namespace VRoom
             _chatContent = content;
 
             if (_chatMsgs.Count == 0)
-                Text(content, "Наприклад: «постав ліжко біля вікна» або «вирівняй меблі».", 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
+                Text(content, "Наприклад: «постав ліжко біля вікна» або «вирівняй меблі»." + (ScanFiles ? " Скріпка завантажує скан кімнати з Polycam (GLB чи GLTF)." : ""), 18f, Muted, FontStyles.Normal, TextAlignmentOptions.Left);
             foreach (var m in _chatMsgs) ChatBuildBubble(m);
 
             // the question buttons and the permission asked by the agent
@@ -533,9 +534,10 @@ namespace VRoom
             rowLayout.childForceExpandWidth = false;    // the field takes what is left, the buttons keep their small size
             rowLayout.childForceExpandHeight = false;   // the buttons stay 64 high at the bottom while the field grows upwards
             rowLayout.childAlignment = TextAnchor.LowerLeft;
-            _chatField = Field(row, "Напишіть повідомлення", _chatDraft, 64f, v => _chatDraft = v);
+            _chatField = Field(row, "Повідомлення", _chatDraft, 64f, v => _chatDraft = v);
             ChatMakeFieldGrow(_chatField);
             _chatField.onSubmit.AddListener(_ => ChatSendDraft());
+            ChatBuildClip(row);
             _chatMic = null;
             if (VoiceAvailable)
             {
@@ -693,7 +695,7 @@ namespace VRoom
 
         bool ChatAsking()
         {
-            if (_chatBusy || _chatMsgs.Count == 0) return false;
+            if (_chatBusy || _scanBusy || _chatMsgs.Count == 0) return false;
             var last = _chatMsgs[_chatMsgs.Count - 1];
             // The question is the last thing said; a small model likes to add «Так» або «Ні» after it.
             return !last.user && Regex.IsMatch(last.text, @"\?[\s\W]*((так|ні|або|чи|yes|no|or)[\s\W]*)*$", RegexOptions.IgnoreCase);
@@ -740,6 +742,7 @@ namespace VRoom
         {
             AgentEnsureOnce();
             VoiceTick();
+            ScanTick();
             FramePacer.ModelThinking = _chatBusy && !AiIsClaude;   // the model on this computer needs the video card more than the picture does
             if (_page != Page.Chat || _chatContent == null) return;
             AiTick();
@@ -766,6 +769,7 @@ namespace VRoom
         {
             string text = (_chatDraft ?? "").Trim();
             if (text.Length == 0 || _chatBusy) return;
+            if (_scanBusy) { ShowToast("Зачекайте, поки скан обробиться."); return; }
             VoiceStopSafe();
             _voiceNote = "";
             _chatDraft = "";
@@ -775,12 +779,14 @@ namespace VRoom
                 StartCoroutine(FocusLater(_chatField));
             }
 
+            string scan = ScanPathIn(text);
+            if (scan != null) { ChatTakeScan(scan); return; }
             ChatSend(text);
         }
 
         void ChatSend(string text)
         {
-            if (_chatBusy || string.IsNullOrWhiteSpace(text) || !_b.Ready) return;
+            if (_chatBusy || _scanBusy || string.IsNullOrWhiteSpace(text) || !_b.Ready) return;
             _b.RemoteHear(text);
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var question = new ChatMsg { user = true, text = text, id = "v" + Guid.NewGuid().ToString("N").Substring(0, 12), createdAt = now };
@@ -960,7 +966,7 @@ namespace VRoom
         // opens the page: shows what was written here, on the site or on the phone before
         async void ChatCloudLoad()
         {
-            if (_chatCloudBusy || _chatBusy || _chatCloudSaving > 0 || !VroomCloud.Ready || _b == null || !_b.Ready) return;
+            if (_chatCloudBusy || _chatBusy || _scanBusy || _chatCloudSaving > 0 || !VroomCloud.Ready || _b == null || !_b.Ready) return;
             if (Time.unscaledTime - _chatCloudAt < 4f) return;
             _chatCloudAt = Time.unscaledTime;
             string vroomId = _b.ProjectId, project = _b.ProjectName;
@@ -976,7 +982,7 @@ namespace VRoom
 
                 if (string.IsNullOrEmpty(_chatCloudId)) return;
                 var docs = await VroomCloud.ChatLoadAsync(_chatCloudId);
-                if (this == null || _chatBusy || _chatCloudSaving > 0 || _chatProject != project) return;
+                if (this == null || _chatBusy || _scanBusy || _chatCloudSaving > 0 || _chatProject != project) return;
                 var loaded = new List<ChatMsg>();
                 foreach (var doc in docs) loaded.Add(ChatFromCloud(doc));
                 string signature = loaded.Count + ":" + (loaded.Count > 0 ? loaded[loaded.Count - 1].id : "");

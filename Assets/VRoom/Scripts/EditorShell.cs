@@ -2165,6 +2165,22 @@ namespace VRoom
                     segs.Add(new[] { new Vector2(26f, baseY), new Vector2(48f, tipY) });
                     segs.Add(new[] { new Vector2(48f, tipY), new Vector2(70f, baseY) });
                     break;
+                case "clip":
+                {
+                    // a paper clip: a long loop with a shorter one inside it
+                    var line = new List<Vector2>();
+                    void Turn(float x, float y, float r, bool over) { for (int i = 0; i <= 10; i++) { float a = Mathf.PI * i / 10f; line.Add(new Vector2(x + Mathf.Cos(a) * r, y + (over ? 1f : -1f) * Mathf.Sin(a) * r)); } }
+                    line.Add(new Vector2(66f, 28f));
+                    Turn(48f, 64f, 18f, true);
+                    line.Add(new Vector2(30f, 30f));
+                    for (int i = 0; i <= 10; i++) { float a = Mathf.PI * i / 10f; line.Add(new Vector2(42f - Mathf.Cos(a) * 12f, 26f - Mathf.Sin(a) * 12f)); }
+                    line.Add(new Vector2(54f, 58f));
+                    Turn(48f, 60f, 6f, true);
+                    line.Add(new Vector2(42f, 34f));
+                    for (int i = 0; i + 1 < line.Count; i++) segs.Add(new[] { line[i], line[i + 1] });
+                    break;
+                }
+
                 case "mic":
                     // a microphone: a capsule, the holder around it and a stand
                     for (int i = 0; i < 12; i++)

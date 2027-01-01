@@ -237,7 +237,7 @@ namespace VRoom
             _roomLabels = new List<RoomLabel>(level.rooms ?? new List<RoomLabel>());
             _infra = new List<InfraItem>(level.infra ?? new List<InfraItem>());
             _infraMode = level.infraMode;
-            _infraSig = level.infraSig ?? ""; _infraManual = level.infraManual;
+            _infraSig = level.infraSig ?? ""; _infraManual = level.infraManual; _infraSeen = null;
             _finWalls = new List<WallFinish>(level.finWalls ?? new List<WallFinish>()); _finTurn = level.finTurn == 0 ? 1 : level.finTurn; _finFloor = level.finFloor ?? ""; _finWall = level.finWall ?? ""; _finCeiling = level.finCeiling ?? "";
             _finRooms = new List<RoomFinish>(level.finRooms ?? new List<RoomFinish>());
             FinishSetRoomQuiet(-1);
